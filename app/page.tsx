@@ -120,7 +120,7 @@ export default function Home() {
       } else if (action === "keyframes") {
         response = await fetch(`${API}/api/v1/videos/${job.job_id}/keyframes?interval_seconds=30&max_frames=120`, { method: "POST" });
       } else {
-        response = await fetch(`${API}/api/v1/videos/${job.job_id}/ocr?language=eng+fas`, { method: "POST" });
+        response = await fetch(`${API}/api/v1/videos/${job.job_id}/ocr?language=eng%2Bfas`, { method: "POST" });
       }
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
