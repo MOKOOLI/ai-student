@@ -365,6 +365,105 @@ def extract_video_keyframes(
     }
 
 
+@app.post("/api/v1/videos/{job_id}/ocr")
+def run_keyframe_ocr(
+    job_id: str,
+    language: str = "eng+fas",
+) -> dict[str, Any]:
+    """Run optional local Tesseract OCR over extracted key frames."""
+    validate_job_id(job_id)
+    supported_languages = {"eng", "fas", "eng+fas"}
+    if language not in supported_languages:
+        raise HTTPException(
+            status_code=400,
+            detail="Supported OCR languages are eng, fas, and eng+fas.",
+        )
+
+    frames_dir = JOB_DIR / job_id / "keyframes"
+    frame_files = sorted(frames_dir.glob("frame_*.jpg")) if frames_dir.is_dir() else []
+    if not frame_files:
+        raise HTTPException(
+            status_code=404,
+            detail="No extracted key frames found. Extract key frames first.",
+        )
+
+    try:
+        import pytesseract
+        from PIL import Image
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="OCR Python packages are not installed. Install requirements-ocr.txt.",
+        ) from exc
+
+    try:
+        installed_languages = set(pytesseract.get_languages(config=""))
+    except pytesseract.pytesseract.TesseractNotFoundError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Tesseract OCR engine is not installed or is not available in PATH.",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not inspect local Tesseract installation: {type(exc).__name__}",
+        ) from exc
+
+    required_languages = set(language.split("+"))
+    if not required_languages.issubset(installed_languages):
+        missing = sorted(required_languages - installed_languages)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": "Required Tesseract language data is missing.",
+                "missing_languages": missing,
+                "installed_languages": sorted(installed_languages),
+            },
+        )
+
+    results = []
+    interval_seconds = 30
+    for frame in frame_files:
+        try:
+            with Image.open(frame) as image:
+                extracted_text = pytesseract.image_to_string(
+                    image,
+                    lang=language,
+                    config="--psm 6",
+                ).strip()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"OCR failed for {frame.name}: {type(exc).__name__}",
+            ) from exc
+
+        try:
+            frame_number = int(frame.stem.rsplit("_", 1)[1])
+        except (IndexError, ValueError):
+            frame_number = len(results) + 1
+        results.append({
+            "frame": frame.name,
+            "timestamp_seconds": round((frame_number - 1) * interval_seconds, 3),
+            "text": extracted_text,
+        })
+
+    output = {
+        "job_id": job_id,
+        "status": "ocr_completed",
+        "language": language,
+        "frame_count": len(results),
+        "results": results,
+        "cloud_processing": False,
+    }
+    output_path = JOB_DIR / job_id / "ocr.json"
+    output_path.write_text(
+        json.dumps(output, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    output["local_ocr_result"] = str(output_path)
+    return output
+
+
 def validate_job_id(job_id: str) -> None:
     import re
 
