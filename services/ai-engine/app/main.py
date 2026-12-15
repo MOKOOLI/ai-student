@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -255,7 +256,7 @@ def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, A
     }
     transcript_path = audio_path.parent / "transcript.json"
     transcript_path.write_text(
-        __import__("json").dumps(transcript, ensure_ascii=False, indent=2),
+        json.dumps(transcript, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     transcript["local_transcript"] = str(transcript_path)
