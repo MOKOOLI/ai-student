@@ -1,0 +1,32 @@
+name: Web application checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "package.json"
+      - "tsconfig.json"
+      - "next.config.mjs"
+      - ".github/workflows/test-web.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "package.json"
+      - "tsconfig.json"
+      - "next.config.mjs"
+      - ".github/workflows/test-web.yml"
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
