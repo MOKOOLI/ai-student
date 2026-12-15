@@ -11,7 +11,9 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] API test suite authored and passing on GitHub Actions (Windows)
 - [ ] First end-to-end local run confirmed on the user's Windows laptop
 
-## Milestone 2 — Video intelligence\n- [x] Local job-status endpoint\n- [x] Local transcript retrieval endpoint
+## Milestone 2 — Video intelligence
+- [x] Local job-status endpoint
+- [x] Local transcript retrieval endpoint
 - [x] Local speech-to-text endpoint with timestamps (real local model run pending)
 - [ ] Key-frame extraction
 - [ ] OCR from slides and frames
