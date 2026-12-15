@@ -355,6 +355,14 @@ def extract_video_keyframes(
         }
         for index, frame in enumerate(frame_files)
     ]
+    (job_dir / "keyframes.json").write_text(
+        json.dumps(
+            {"interval_seconds": interval_seconds, "frames": frames},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return {
         "job_id": job_id,
         "status": "keyframes_extracted",
@@ -422,7 +430,14 @@ def run_keyframe_ocr(
         )
 
     results = []
+    manifest_path = JOB_DIR / job_id / "keyframes.json"
     interval_seconds = 30
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            interval_seconds = int(manifest.get("interval_seconds", 30))
+        except (OSError, ValueError, json.JSONDecodeError):
+            interval_seconds = 30
     for frame in frame_files:
         try:
             with Image.open(frame) as image:
