@@ -117,3 +117,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .search-empty{padding:18px 4px;color:#879895;font-size:10px}
 .search-footnote{margin-top:13px;color:#9aa8a4;font-size:9px;line-height:1.6}
 @media(max-width:620px){.search-panel{padding:16px}.lecture-search{flex-direction:column}.lecture-search button{padding:11px}}
+
+.ask-panel{margin-top:16px;padding:22px}
+.matched-terms{display:block;margin-top:5px;color:#71918a;font-size:9px;font-weight:500}
+@media(max-width:620px){.ask-panel{padding:16px}}
