@@ -8,11 +8,11 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] Health endpoint
 - [x] Local video upload validation
 - [x] FFmpeg audio extraction
-- [x] API test suite authored (Windows 11 execution still pending)
-- [ ] First end-to-end local run confirmed
+- [x] API test suite authored and passing on GitHub Actions (Windows)
+- [ ] First end-to-end local run confirmed on the user's Windows laptop
 
-## Milestone 2 — Video intelligence
-- [ ] Local speech-to-text with timestamps
+## Milestone 2 — Video intelligence\n- [x] Local job-status endpoint\n- [x] Local transcript retrieval endpoint
+- [x] Local speech-to-text endpoint with timestamps (real local model run pending)
 - [ ] Key-frame extraction
 - [ ] OCR from slides and frames
 - [ ] Unified transcript + visual timeline
