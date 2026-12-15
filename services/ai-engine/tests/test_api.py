@@ -388,3 +388,66 @@ def test_ocr_endpoint_rejects_invalid_job_id(client):
 def test_transcription_rejects_path_like_job_id(client):
     response = client.post("/api/v1/videos/../transcribe")
     assert response.status_code in {400, 404}
+
+
+
+def test_timeline_merges_speech_and_slide_ocr_without_merging_sources(client):
+    import json
+
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        json.dumps({
+            "segments": [
+                {"start": 12.0, "end": 14.5, "text": "The cell divides."},
+                {"start": 2.0, "end": 4.0, "text": "Welcome to class."},
+            ]
+        }),
+        encoding="utf-8",
+    )
+    (job_dir / "ocr.json").write_text(
+        json.dumps({
+            "results": [
+                {"frame": "frame_00002.jpg", "timestamp_seconds": 30, "text": "Cell cycle"},
+                {"frame": "frame_00001.jpg", "timestamp_seconds": 0, "text": "Lecture 1"},
+            ]
+        }),
+        encoding="utf-8",
+    )
+
+    response = client.get(f"/api/v1/videos/{job_id}/timeline")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "timeline_ready"
+    assert body["event_count"] == 4
+    assert body["source_counts"] == {"speech": 2, "slide_ocr": 2}
+    assert [event["timestamp_seconds"] for event in body["timeline"]] == [0, 2, 12, 30]
+    assert body["timeline"][0]["source"] == "ocr"
+    assert body["timeline"][1]["source"] == "transcript"
+    assert body["timeline"][1]["event_type"] == "speech"
+    assert "not imply" in body["alignment_note"]
+    assert body["cloud_processing"] is False
+
+
+def test_timeline_returns_empty_events_for_valid_unprocessed_video(client):
+    job_id = "c" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+
+    response = client.get(f"/api/v1/videos/{job_id}/timeline")
+    assert response.status_code == 200
+    assert response.json()["timeline"] == []
+    assert response.json()["event_count"] == 0
+
+
+def test_timeline_rejects_unknown_video_job(client):
+    response = client.get("/api/v1/videos/" + "d" * 32 + "/timeline")
+    assert response.status_code == 404
+
+
+def test_timeline_rejects_invalid_job_id(client):
+    response = client.get("/api/v1/videos/invalid/timeline")
+    assert response.status_code == 400
