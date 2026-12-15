@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 APP_ROOT = Path(__file__).resolve().parents[1]
@@ -613,3 +613,77 @@ def get_video_timeline(job_id: str) -> dict[str, Any]:
         ),
         "cloud_processing": False,
     }
+
+
+@app.get("/api/v1/videos/{job_id}/search")
+def search_video_knowledge(
+    job_id: str,
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(50, ge=1, le=100),
+) -> dict[str, Any]:
+    """Search saved speech and slide OCR text, preserving source and timestamps."""
+    validate_job_id(job_id)
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Search query cannot be blank.")
+
+    job_dir = JOB_DIR / job_id
+    source_files = [
+        path for path in job_dir.glob("source.*")
+        if path.suffix.lower() in ALLOWED_EXTENSIONS
+    ] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    matches: list[dict[str, Any]] = []
+    query_folded = query.casefold()
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for index, segment in enumerate(transcript.get("segments", []), start=1):
+                content = str(segment.get("text", "")).strip()
+                if query_folded in content.casefold():
+                    matches.append({
+                        "result_id": f"speech-{index:06d}",
+                        "source": "transcript",
+                        "source_label": "Speech transcript",
+                        "timestamp_seconds": float(segment["start"]),
+                        "end_seconds": float(segment.get("end", segment["start"])),
+                        "text": content,
+                    })
+
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for index, result in enumerate(ocr_output.get("results", []), start=1):
+                content = str(result.get("text", "")).strip()
+                if query_folded in content.casefold():
+                    timestamp = float(result["timestamp_seconds"])
+                    matches.append({
+                        "result_id": f"slide-ocr-{index:06d}",
+                        "source": "ocr",
+                        "source_label": "Slide text (OCR)",
+                        "timestamp_seconds": timestamp,
+                        "end_seconds": timestamp,
+                        "text": content,
+                        "frame": result.get("frame"),
+                    })
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Stored transcript or OCR data is invalid and could not be searched.",
+        ) from exc
+
+    matches.sort(key=lambda item: (item["timestamp_seconds"], item["source"]))
+    return {
+        "job_id": job_id,
+        "query": query,
+        "match_count": len(matches),
+        "results": matches[:limit],
+        "limit": limit,
+        "search_mode": "case_insensitive_substring",
+        "note": "Results are literal text matches, not semantic answers or verified concept matches.",
+        "cloud_processing": False,
+    }
+
