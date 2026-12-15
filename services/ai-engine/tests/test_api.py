@@ -183,3 +183,50 @@ def test_transcript_endpoint_returns_saved_transcript(client):
 def test_transcript_endpoint_returns_404_when_missing(client):
     response = client.get("/api/v1/videos/" + "e" * 32 + "/transcript")
     assert response.status_code == 404
+
+
+def test_transcribes_audio_and_persists_timestamped_segments(client, monkeypatch):
+    import sys
+
+    class FakeWhisperModel:
+        def __init__(self, model_size, device, compute_type):
+            assert model_size == "base"
+            assert device == "cpu"
+            assert compute_type == "int8"
+
+        def transcribe(self, audio_path, beam_size, vad_filter):
+            assert Path(audio_path).is_file()
+            assert beam_size == 5
+            assert vad_filter is True
+            segments = [
+                SimpleNamespace(start=0.1234, end=1.9876, text=" Hello lecture. ")
+            ]
+            info = SimpleNamespace(
+                language="en",
+                language_probability=0.98765,
+                duration=2.3456,
+            )
+            return iter(segments), info
+
+    monkeypatch.setitem(
+        sys.modules,
+        "faster_whisper",
+        SimpleNamespace(WhisperModel=FakeWhisperModel),
+    )
+    job_id = "f" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "audio.wav").write_bytes(b"fake audio")
+
+    response = client.post(f"/api/v1/videos/{job_id}/transcribe")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["language"] == "en"
+    assert body["segments"] == [
+        {"start": 0.123, "end": 1.988, "text": "Hello lecture."}
+    ]
+    assert Path(body["local_transcript"]).is_file()
+
+    retrieved = client.get(f"/api/v1/videos/{job_id}/transcript")
+    assert retrieved.status_code == 200
+    assert retrieved.json()["segments"] == body["segments"]
