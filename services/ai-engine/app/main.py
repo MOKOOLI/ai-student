@@ -687,3 +687,105 @@ def search_video_knowledge(
         "cloud_processing": False,
     }
 
+@app.get("/api/v1/videos/{job_id}/ask")
+def ask_lecture(
+    job_id: str,
+    question: str = Query(..., min_length=1, max_length=500),
+    limit: int = Query(5, ge=1, le=20),
+) -> dict[str, Any]:
+    """Return ranked source excerpts for a question; never invent a generated answer."""
+    import re
+
+    validate_job_id(job_id)
+    cleaned_question = question.strip()
+    if not cleaned_question:
+        raise HTTPException(status_code=400, detail="Question cannot be blank.")
+
+    job_dir = JOB_DIR / job_id
+    source_files = [
+        path for path in job_dir.glob("source.*")
+        if path.suffix.lower() in ALLOWED_EXTENSIONS
+    ] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+        "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
+        "the", "this", "to", "was", "what", "when", "where", "which", "who",
+        "why", "with", "ی", "و", "از", "به", "در", "را", "که", "چی", "چه",
+        "چگونه", "چرا", "است", "هست", "برای", "این", "آن", "یک", "های",
+    }
+    tokens = [token.casefold() for token in re.findall(r"[^\\W_]+", cleaned_question, flags=re.UNICODE)
+              if len(token) > 1 and token.casefold() not in stop_words]
+    if not tokens:
+        raise HTTPException(status_code=400, detail="Please include a meaningful topic word in your question.")
+
+    evidence: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for index, segment in enumerate(transcript.get("segments", []), start=1):
+                content = str(segment.get("text", "")).strip()
+                folded = content.casefold()
+                matched = sorted({token for token in tokens if token in folded})
+                if matched:
+                    evidence.append({
+                        "result_id": f"speech-{index:06d}",
+                        "source": "transcript",
+                        "source_label": "Speech transcript",
+                        "timestamp_seconds": float(segment["start"]),
+                        "end_seconds": float(segment.get("end", segment["start"])),
+                        "text": content,
+                        "matched_terms": matched,
+                        "score": len(matched) / len(set(tokens)) + (0.25 if cleaned_question.casefold() in folded else 0),
+                    })
+
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for index, item in enumerate(ocr_output.get("results", []), start=1):
+                content = str(item.get("text", "")).strip()
+                folded = content.casefold()
+                matched = sorted({token for token in tokens if token in folded})
+                if matched:
+                    timestamp = float(item["timestamp_seconds"])
+                    evidence.append({
+                        "result_id": f"slide-ocr-{index:06d}",
+                        "source": "ocr",
+                        "source_label": "Slide text (OCR)",
+                        "timestamp_seconds": timestamp,
+                        "end_seconds": timestamp,
+                        "text": content,
+                        "frame": item.get("frame"),
+                        "matched_terms": matched,
+                        "score": len(matched) / len(set(tokens)) + (0.25 if cleaned_question.casefold() in folded else 0),
+                    })
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Stored transcript or OCR data is invalid and could not be searched.",
+        ) from exc
+
+    evidence.sort(key=lambda item: (-item["score"], item["timestamp_seconds"], item["source"]))
+    results = evidence[:limit]
+    for item in results:
+        item.pop("score", None)
+    return {
+        "job_id": job_id,
+        "question": cleaned_question,
+        "status": "evidence_found" if results else "not_found_in_processed_material",
+        "answer": None,
+        "message": (
+            "Relevant excerpts were found in the processed lecture. Review the cited moments below."
+            if results else
+            "I could not find supporting text in the processed transcript or slide text. No answer was generated."
+        ),
+        "results": results,
+        "result_count": len(results),
+        "matching_method": "ranked_keyword_overlap",
+        "matched_terms": sorted({term for item in evidence for term in item["matched_terms"]}),
+        "limitation": "This is evidence retrieval, not a generated or verified semantic answer. OCR and transcription may contain errors.",
+        "cloud_processing": False,
+    }
