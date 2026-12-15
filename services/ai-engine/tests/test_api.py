@@ -230,3 +230,51 @@ def test_transcribes_audio_and_persists_timestamped_segments(client, monkeypatch
     retrieved = client.get(f"/api/v1/videos/{job_id}/transcript")
     assert retrieved.status_code == 200
     assert retrieved.json()["segments"] == body["segments"]
+
+
+def test_extracts_keyframes_and_returns_local_timestamps(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: "ffmpeg.exe")
+    job_id = "1" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"fake video")
+
+    def fake_run(command, **kwargs):
+        assert "-vf" in command
+        assert "fps=1/30" in command
+        output_pattern = Path(command[-1])
+        output_pattern.parent.mkdir(parents=True, exist_ok=True)
+        (output_pattern.parent / "frame_00001.jpg").write_bytes(b"jpg1")
+        (output_pattern.parent / "frame_00002.jpg").write_bytes(b"jpg2")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+    response = client.post(f"/api/v1/videos/{job_id}/keyframes")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["frame_count"] == 2
+    assert body["frames"][0]["timestamp_seconds"] == 0
+    assert body["frames"][1]["timestamp_seconds"] == 30
+    assert body["cloud_processing"] is False
+
+
+def test_keyframe_extraction_validates_interval(client):
+    response = client.post(
+        "/api/v1/videos/" + "2" * 32 + "/keyframes?interval_seconds=1"
+    )
+    assert response.status_code == 400
+
+
+def test_keyframe_extraction_requires_source_video(client):
+    response = client.post("/api/v1/videos/" + "3" * 32 + "/keyframes")
+    assert response.status_code == 404
+
+
+def test_keyframe_extraction_requires_ffmpeg(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
+    job_id = "4" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"fake video")
+    response = client.post(f"/api/v1/videos/{job_id}/keyframes")
+    assert response.status_code == 503
