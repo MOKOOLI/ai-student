@@ -358,3 +358,33 @@ def test_ocr_runs_locally_and_saves_results(client, monkeypatch):
     assert body["results"][0]["text"] == "AI Student lecture slide"
     assert Path(body["local_ocr_result"]).is_file()
     assert body["cloud_processing"] is False
+
+
+
+def test_ocr_endpoint_returns_saved_results(client):
+    job_id = "9" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    expected = {"job_id": job_id, "status": "ocr_completed", "results": []}
+    (job_dir / "ocr.json").write_text(
+        __import__("json").dumps(expected),
+        encoding="utf-8",
+    )
+    response = client.get(f"/api/v1/videos/{job_id}/ocr")
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
+def test_ocr_endpoint_returns_404_when_missing(client):
+    response = client.get("/api/v1/videos/" + "a" * 32 + "/ocr")
+    assert response.status_code == 404
+
+
+def test_ocr_endpoint_rejects_invalid_job_id(client):
+    response = client.get("/api/v1/videos/invalid/ocr")
+    assert response.status_code == 400
+
+
+def test_transcription_rejects_path_like_job_id(client):
+    response = client.post("/api/v1/videos/../transcribe")
+    assert response.status_code in {400, 404}
