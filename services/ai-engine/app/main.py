@@ -261,3 +261,49 @@ def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, A
     )
     transcript["local_transcript"] = str(transcript_path)
     return transcript
+
+
+def validate_job_id(job_id: str) -> None:
+    import re
+
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=400, detail="Invalid job ID.")
+
+
+@app.get("/api/v1/videos/{job_id}")
+def get_video_job_status(job_id: str) -> dict[str, Any]:
+    """Return local processing artifacts available for a video job."""
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = list(job_dir.glob("source.*")) if job_dir.is_dir() else []
+    audio_path = job_dir / "audio.wav"
+    transcript_path = job_dir / "transcript.json"
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    return {
+        "job_id": job_id,
+        "status": (
+            "transcribed" if transcript_path.is_file()
+            else "audio_extracted" if audio_path.is_file()
+            else "uploaded"
+        ),
+        "video_saved": True,
+        "audio_extracted": audio_path.is_file(),
+        "transcribed": transcript_path.is_file(),
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/videos/{job_id}/transcript")
+def get_video_transcript(job_id: str) -> dict[str, Any]:
+    """Return a previously generated local transcript."""
+    validate_job_id(job_id)
+    transcript_path = JOB_DIR / job_id / "transcript.json"
+    if not transcript_path.is_file():
+        raise HTTPException(status_code=404, detail="Transcript was not found for this job.")
+
+    try:
+        return json.loads(transcript_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored transcript could not be read.") from exc
