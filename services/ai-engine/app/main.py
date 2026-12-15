@@ -263,6 +263,108 @@ def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, A
     return transcript
 
 
+@app.post("/api/v1/videos/{job_id}/keyframes")
+def extract_video_keyframes(
+    job_id: str,
+    interval_seconds: int = 30,
+    max_frames: int = 120,
+) -> dict[str, Any]:
+    """Extract representative frames locally at a configurable interval."""
+    validate_job_id(job_id)
+
+    if interval_seconds < 5 or interval_seconds > 600:
+        raise HTTPException(
+            status_code=400,
+            detail="interval_seconds must be between 5 and 600.",
+        )
+    if max_frames < 1 or max_frames > 300:
+        raise HTTPException(
+            status_code=400,
+            detail="max_frames must be between 1 and 300.",
+        )
+
+    job_dir = JOB_DIR / job_id
+    source_files = sorted(
+        path for path in job_dir.glob("source.*")
+        if path.suffix.lower() in ALLOWED_EXTENSIONS
+    ) if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Source video was not found for this job.")
+
+    executable = ffmpeg_path()
+    if executable is None:
+        raise HTTPException(status_code=503, detail="FFmpeg is required for key-frame extraction.")
+
+    frames_dir = job_dir / "keyframes"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for old_frame in frames_dir.glob("frame_*.jpg"):
+        old_frame.unlink(missing_ok=True)
+
+    output_pattern = frames_dir / "frame_%05d.jpg"
+    command = [
+        executable,
+        "-nostdin",
+        "-y",
+        "-i",
+        str(source_files[0]),
+        "-vf",
+        f"fps=1/{interval_seconds}",
+        "-frames:v",
+        str(max_frames),
+        "-q:v",
+        "3",
+        str(output_pattern),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=60 * 15,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Key-frame extraction exceeded the 15-minute processing limit.",
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="FFmpeg could not be started.") from exc
+
+    if completed.returncode != 0:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "FFmpeg could not extract key frames from this video.",
+                "diagnostic": completed.stderr[-2000:],
+            },
+        )
+
+    frame_files = sorted(frames_dir.glob("frame_*.jpg"))
+    if not frame_files:
+        raise HTTPException(
+            status_code=422,
+            detail="No video frames were extracted. Check that the source contains video.",
+        )
+
+    frames = [
+        {
+            "file": frame.name,
+            "timestamp_seconds": round(index * interval_seconds, 3),
+            "local_path": str(frame),
+        }
+        for index, frame in enumerate(frame_files)
+    ]
+    return {
+        "job_id": job_id,
+        "status": "keyframes_extracted",
+        "interval_seconds": interval_seconds,
+        "frame_count": len(frames),
+        "frames": frames,
+        "cloud_processing": False,
+    }
+
+
 def validate_job_id(job_id: str) -> None:
     import re
 
@@ -291,6 +393,7 @@ def get_video_job_status(job_id: str) -> dict[str, Any]:
         "video_saved": True,
         "audio_extracted": audio_path.is_file(),
         "transcribed": transcript_path.is_file(),
+        "keyframe_count": len(list((job_dir / "keyframes").glob("frame_*.jpg"))) if (job_dir / "keyframes").is_dir() else 0,
         "cloud_processing": False,
     }
 
