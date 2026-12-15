@@ -177,3 +177,86 @@ async def ingest_video(file: UploadFile = File(...)) -> dict[str, Any]:
         "next_step": "local_transcription_not_configured",
         "cloud_processing": False,
     }
+
+
+_WHISPER_MODELS: dict[str, Any] = {}
+
+
+@app.post("/api/v1/videos/{job_id}/transcribe")
+def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, Any]:
+    """Transcribe a previously extracted audio track using local CPU inference."""
+    import re
+
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=400, detail="Invalid job ID.")
+
+    if model_size not in {"base", "small"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Supported local Whisper models are: base, small.",
+        )
+
+    audio_path = JOB_DIR / job_id / "audio.wav"
+    if not audio_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Extracted audio was not found for this job. Process the video first.",
+        )
+
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Local transcription is not installed. Install requirements-ml.txt first.",
+        ) from exc
+
+    if model_size not in _WHISPER_MODELS:
+        try:
+            _WHISPER_MODELS[model_size] = WhisperModel(
+                model_size,
+                device="cpu",
+                compute_type="int8",
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Could not initialize the local Whisper model: {type(exc).__name__}",
+            ) from exc
+
+    try:
+        segments, info = _WHISPER_MODELS[model_size].transcribe(
+            str(audio_path),
+            beam_size=5,
+            vad_filter=True,
+        )
+        transcript_segments = [
+            {
+                "start": round(segment.start, 3),
+                "end": round(segment.end, 3),
+                "text": segment.text.strip(),
+            }
+            for segment in segments
+        ]
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Local transcription failed: {type(exc).__name__}",
+        ) from exc
+
+    transcript = {
+        "job_id": job_id,
+        "model": model_size,
+        "device": "cpu",
+        "language": info.language,
+        "language_probability": round(float(info.language_probability), 4),
+        "duration_seconds": round(float(info.duration), 3),
+        "segments": transcript_segments,
+    }
+    transcript_path = audio_path.parent / "transcript.json"
+    transcript_path.write_text(
+        __import__("json").dumps(transcript, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    transcript["local_transcript"] = str(transcript_path)
+    return transcript
