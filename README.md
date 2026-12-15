@@ -25,32 +25,56 @@
 11. Audio Learning — audio revision and learning summaries
 12. Performance Analyst — progress, mastery and knowledge-gap analysis
 
-## Repository layout
+## Current implementation
 
-- `services/ai-engine`: Python API and local media-processing engine
-- `apps/web`: planned web application
-- `docs`: product, architecture, roadmap and privacy specifications
+### AI engine
 
-## First milestone
+Python FastAPI service in `services/ai-engine`:
+- Local video ingestion and FFmpeg audio extraction
+- Optional local Whisper transcription
+- Key-frame extraction
+- Optional Tesseract OCR
+- Combined speech/slide timeline with source provenance
 
-The first runnable milestone is a local Python API with a health endpoint and a safe video-ingestion workflow. Video processing requires FFmpeg installed on the user's computer. Speech recognition is an optional local dependency and does not call a paid cloud API.
+### Web application
 
-## Run the API
+Next.js App Router frontend:
+- Video upload and local preview
+- Processing status
+- Local transcription, key-frame and OCR actions
+- Timestamped timeline that seeks the local video preview
 
-Requirements: Python 3.11+ and FFmpeg available on PATH.
+## Run locally
 
-```bash
+Requirements: Windows 11, Python 3.11+, Node.js 20+, and FFmpeg available on PATH.
+
+### 1. Start the AI engine
+
+```powershell
 cd services/ai-engine
-python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m pip install -r requirements-ml.txt
+python -m pip install -r requirements-ocr.txt
+python -m pip install -r requirements-dev.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Open the local API docs at http://127.0.0.1:8000/docs.
+Whisper downloads its model the first time it is used. Tesseract OCR also requires the Tesseract desktop engine and language packs to be installed separately. See `docs/OCR_SETUP.md`.
+
+### 2. Start the web app
+
+Open a second PowerShell window at the repository root:
+
+```powershell
+npm install
+npm run dev
+```
+
+Open http://localhost:3000.
+
+The frontend uses `NEXT_PUBLIC_API_BASE_URL`, defaulting to `http://127.0.0.1:8000`. Keep both services on the same computer for the current local workflow.
 
 ## Zero-cost and privacy principles
 
