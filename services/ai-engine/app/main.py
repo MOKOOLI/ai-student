@@ -789,3 +789,97 @@ def ask_lecture(
         "limitation": "This is evidence retrieval, not a generated or verified semantic answer. OCR and transcription may contain errors.",
         "cloud_processing": False,
     }
+
+@app.get("/api/v1/videos/{job_id}/notes")
+def export_lecture_notes(job_id: str):
+    """Export processed lecture speech and slide text as a timestamped Markdown study note."""
+    from fastapi.responses import PlainTextResponse
+
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [
+        path for path in job_dir.glob("source.*")
+        if path.suffix.lower() in ALLOWED_EXTENSIONS
+    ] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    entries: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for segment in transcript.get("segments", []):
+                content = str(segment.get("text", "")).strip()
+                if content:
+                    entries.append({
+                        "timestamp": float(segment["start"]),
+                        "source": "Speech transcript",
+                        "text": content,
+                    })
+
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for item in ocr_output.get("results", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    entries.append({
+                        "timestamp": float(item["timestamp_seconds"]),
+                        "source": "Slide text (OCR)",
+                        "text": content,
+                        "frame": item.get("frame"),
+                    })
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Stored transcript or OCR data is invalid and could not be exported.",
+        ) from exc
+
+    if not entries:
+        raise HTTPException(
+            status_code=409,
+            detail="No processed transcript or slide text is available yet.",
+        )
+
+    entries.sort(key=lambda item: (item["timestamp"], item["source"]))
+    lines = [
+        "# AI Student — Lecture Notes",
+        "",
+        f"- Session ID: `{job_id}`",
+        "- Generated from locally processed lecture material",
+        "- Sources: speech transcript and slide OCR are kept distinct",
+        "- Note: transcription and OCR may contain errors; verify important details against the original lecture.",
+        "",
+        "## Timestamped learning material",
+        "",
+    ]
+    for entry in entries:
+        seconds = max(0, int(entry["timestamp"]))
+        timestamp = f"{seconds // 3600:02d}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}"
+        lines.extend([
+            f"### {timestamp} — {entry['source']}",
+            "",
+            entry["text"],
+        ])
+        if entry.get("frame"):
+            lines.append(f"")
+            lines.append(f"Frame: `{entry['frame']}`")
+        lines.append("")
+
+    lines.extend([
+        "## Study prompts",
+        "",
+        "- Which ideas from the lecture need clarification?",
+        "- Which statements should be checked against the original source?",
+        "- What questions would help test understanding of this material?",
+        "",
+        "---",
+        "This document contains extracted source text. It is not an AI-generated summary or a verified scientific interpretation.",
+    ])
+    markdown = "\n".join(lines)
+    return PlainTextResponse(
+        markdown,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="ai-student-{job_id}.md"'},
+    )
