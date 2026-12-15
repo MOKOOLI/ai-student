@@ -278,3 +278,83 @@ def test_keyframe_extraction_requires_ffmpeg(client, monkeypatch):
     (job_dir / "source.mp4").write_bytes(b"fake video")
     response = client.post(f"/api/v1/videos/{job_id}/keyframes")
     assert response.status_code == 503
+
+
+def test_ocr_rejects_unsupported_language(client):
+    response = client.post(
+        "/api/v1/videos/" + "5" * 32 + "/ocr?language=deu"
+    )
+    assert response.status_code == 400
+
+
+def test_ocr_requires_extracted_keyframes(client):
+    response = client.post("/api/v1/videos/" + "6" * 32 + "/ocr")
+    assert response.status_code == 404
+
+
+def test_ocr_requires_optional_python_packages(client, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "pytesseract":
+            raise ImportError("OCR is optional")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    job_id = "7" * 32
+    frames_dir = main.JOB_DIR / job_id / "keyframes"
+    frames_dir.mkdir(parents=True)
+    (frames_dir / "frame_00001.jpg").write_bytes(b"fake jpg")
+    response = client.post(f"/api/v1/videos/{job_id}/ocr")
+    assert response.status_code == 503
+    assert "requirements-ocr.txt" in response.json()["detail"]
+
+
+def test_ocr_runs_locally_and_saves_results(client, monkeypatch):
+    import sys
+
+    class FakeImage:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeImageModule:
+        @staticmethod
+        def open(path):
+            return FakeImage()
+
+    class FakeTesseract:
+        class pytesseract:
+            class TesseractNotFoundError(Exception):
+                pass
+
+        @staticmethod
+        def get_languages(config=""):
+            return ["eng", "fas"]
+
+        @staticmethod
+        def image_to_string(image, lang, config):
+            assert lang == "eng+fas"
+            assert config == "--psm 6"
+            return "AI Student lecture slide"
+
+    monkeypatch.setitem(sys.modules, "pytesseract", FakeTesseract)
+    monkeypatch.setitem(sys.modules, "PIL", SimpleNamespace(Image=FakeImageModule))
+    job_id = "8" * 32
+    frames_dir = main.JOB_DIR / job_id / "keyframes"
+    frames_dir.mkdir(parents=True)
+    (frames_dir / "frame_00001.jpg").write_bytes(b"fake jpg")
+    (frames_dir / "frame_00002.jpg").write_bytes(b"fake jpg")
+
+    response = client.post(f"/api/v1/videos/{job_id}/ocr")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["frame_count"] == 2
+    assert body["results"][0]["timestamp_seconds"] == 0
+    assert body["results"][0]["text"] == "AI Student lecture slide"
+    assert Path(body["local_ocr_result"]).is_file()
+    assert body["cloud_processing"] is False
