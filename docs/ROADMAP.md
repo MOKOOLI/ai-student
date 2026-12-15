@@ -15,8 +15,8 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] Local job-status endpoint
 - [x] Local transcript retrieval endpoint
 - [x] Local speech-to-text endpoint with timestamps (real local model run pending)
-- [ ] Key-frame extraction
-- [ ] OCR from slides and frames
+- [x] Local FFmpeg key-frame extraction endpoint (real video run pending)
+- [x] Optional local Tesseract OCR endpoint for English/Persian (real OCR run pending)
 - [ ] Unified transcript + visual timeline
 
 ## Milestone 3 — Learning workspace
