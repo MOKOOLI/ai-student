@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
 
 type TimelineEvent = {
   event_id?: string;
@@ -125,7 +125,7 @@ export default function Home() {
     setEvents(Array.isArray(data.timeline) ? data.timeline : []);
   }
 
-  async function searchLecture(event: React.FormEvent<HTMLFormElement>) {
+  async function searchLecture(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !searchQuery.trim()) return;
     setBusy("search");
