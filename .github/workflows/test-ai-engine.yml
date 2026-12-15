@@ -1,0 +1,31 @@
+name: AI Engine Tests
+
+on:
+  push:
+    paths:
+      - "services/ai-engine/**"
+      - ".github/workflows/test-ai-engine.yml"
+  pull_request:
+    paths:
+      - "services/ai-engine/**"
+      - ".github/workflows/test-ai-engine.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        working-directory: services/ai-engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Run API tests
+        working-directory: services/ai-engine
+        run: python -m pytest -q
