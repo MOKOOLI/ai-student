@@ -188,8 +188,7 @@ def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, A
     """Transcribe a previously extracted audio track using local CPU inference."""
     import re
 
-    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
-        raise HTTPException(status_code=400, detail="Invalid job ID.")
+    validate_job_id(job_id)
 
     if model_size not in {"base", "small"}:
         raise HTTPException(
@@ -494,6 +493,8 @@ def get_video_job_status(job_id: str) -> dict[str, Any]:
     source_files = list(job_dir.glob("source.*")) if job_dir.is_dir() else []
     audio_path = job_dir / "audio.wav"
     transcript_path = job_dir / "transcript.json"
+    ocr_path = job_dir / "ocr.json"
+    keyframes_dir = job_dir / "keyframes"
     if not source_files:
         raise HTTPException(status_code=404, detail="Video job was not found.")
 
@@ -507,7 +508,9 @@ def get_video_job_status(job_id: str) -> dict[str, Any]:
         "video_saved": True,
         "audio_extracted": audio_path.is_file(),
         "transcribed": transcript_path.is_file(),
-        "keyframe_count": len(list((job_dir / "keyframes").glob("frame_*.jpg"))) if (job_dir / "keyframes").is_dir() else 0,
+        "ocr_completed": ocr_path.is_file(),
+        "ocr_frame_count": len(list(keyframes_dir.glob("frame_*.jpg"))) if ocr_path.is_file() and keyframes_dir.is_dir() else 0,
+        "keyframe_count": len(list(keyframes_dir.glob("frame_*.jpg"))) if keyframes_dir.is_dir() else 0,
         "cloud_processing": False,
     }
 
@@ -524,3 +527,17 @@ def get_video_transcript(job_id: str) -> dict[str, Any]:
         return json.loads(transcript_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored transcript could not be read.") from exc
+
+
+@app.get("/api/v1/videos/{job_id}/ocr")
+def get_video_ocr(job_id: str) -> dict[str, Any]:
+    """Return previously generated local OCR results."""
+    validate_job_id(job_id)
+    ocr_path = JOB_DIR / job_id / "ocr.json"
+    if not ocr_path.is_file():
+        raise HTTPException(status_code=404, detail="OCR results were not found for this job.")
+
+    try:
+        return json.loads(ocr_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored OCR results could not be read.") from exc
