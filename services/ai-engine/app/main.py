@@ -716,7 +716,7 @@ def ask_lecture(
         "why", "with", "ی", "و", "از", "به", "در", "را", "که", "چی", "چه",
         "چگونه", "چرا", "است", "هست", "برای", "این", "آن", "یک", "های",
     }
-    tokens = [token.casefold() for token in re.findall(r"[^\\W_]+", cleaned_question, flags=re.UNICODE)
+    tokens = [token.casefold() for token in re.findall(r"[^\W_]+", cleaned_question, flags=re.UNICODE)
               if len(token) > 1 and token.casefold() not in stop_words]
     if not tokens:
         raise HTTPException(status_code=400, detail="Please include a meaningful topic word in your question.")
