@@ -137,13 +137,27 @@ async def ingest_video(file: UploadFile = File(...)) -> dict[str, Any]:
         "pcm_s16le",
         str(audio_path),
     ]
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=60 * 30,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=60 * 30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "message": "Audio extraction exceeded the 30-minute processing limit.",
+                "job_id": job_id,
+            },
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "FFmpeg could not be started.", "job_id": job_id},
+        ) from exc
     if completed.returncode != 0:
         raise HTTPException(
             status_code=422,
