@@ -1,0 +1,4 @@
+# Optional local speech-to-text engine (CPU, int8).
+# Install after the base API and tests are working:
+#   pip install -r requirements-ml.txt
+faster-whisper>=1.1,<2.0
