@@ -566,3 +566,45 @@ def test_ask_requires_existing_video_and_valid_job_id(client):
     assert missing.status_code == 404
     invalid = client.get("/api/v1/videos/not-valid/ask?question=cell")
     assert invalid.status_code == 400
+
+def test_export_notes_merges_speech_and_ocr_with_timestamps(client):
+    job_id = "d" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        __import__("json").dumps({"segments": [
+            {"start": 8.5, "end": 10.0, "text": "The cell cycle has several phases."},
+        ]}), encoding="utf-8"
+    )
+    (job_dir / "ocr.json").write_text(
+        __import__("json").dumps({"results": [
+            {"timestamp_seconds": 3, "text": "CELL CYCLE", "frame": "frame_00001.jpg"},
+        ]}), encoding="utf-8"
+    )
+
+    response = client.get(f"/api/v1/videos/{job_id}/notes")
+    assert response.status_code == 200
+    assert "text/markdown" in response.headers["content-type"]
+    assert "00:00:03 — Slide text (OCR)" in response.text
+    assert "00:00:08 — Speech transcript" in response.text
+    assert "The cell cycle has several phases." in response.text
+    assert "frame_00001.jpg" in response.text
+    assert "not an AI-generated summary" in response.text
+
+
+def test_export_notes_rejects_missing_job_and_empty_processed_material(client):
+    missing = client.get(f"/api/v1/videos/{'e' * 32}/notes")
+    assert missing.status_code == 404
+
+    job_id = "f" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    empty = client.get(f"/api/v1/videos/{job_id}/notes")
+    assert empty.status_code == 409
+
+
+def test_export_notes_rejects_invalid_job_id(client):
+    response = client.get("/api/v1/videos/invalid/notes")
+    assert response.status_code == 400
