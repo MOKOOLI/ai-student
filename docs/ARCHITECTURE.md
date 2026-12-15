@@ -38,7 +38,7 @@ Learning modules
 | Media | FFmpeg | Local executable; user installs it |
 | Speech | faster-whisper | Optional local inference |
 | Image processing | OpenCV | Later milestone |
-| OCR | PaddleOCR | Later milestone; hardware compatibility to verify |
+| OCR | Tesseract via pytesseract | Optional local OCR for sampled slides; English and Persian language data supported |
 | Local model runtime | Ollama | Optional; model download/storage requirements apply |
 | Metadata | SQLite | Local development default |
 | Semantic retrieval | FAISS | Later milestone |
@@ -53,11 +53,16 @@ Dependencies will be added only when their milestone needs them. Large model wei
 4. Extract audio with FFmpeg.
 5. Optionally transcribe using a local speech model.
 6. Sample frames at a configurable interval.
-7. Run OCR and visual analysis locally when enabled.
-8. Build notes that preserve timestamps and source references.
+7. Run OCR locally over sampled frames when enabled.
+8. Build a unified timeline from transcript segments and slide OCR events while keeping their provenance separate.
+9. Build notes that preserve timestamps and source references.
 9. Allow the learner to inspect, edit and export the result.
 
-## 4. Local/cloud boundary
+## 4. Timeline and provenance
+
+Speech segments retain start/end timestamps and are labelled `speech` / `transcript`. Slide text retains the sampled-frame timestamp and is labelled `slide_ocr` / `ocr`. The timeline sorts these events chronologically but does not claim that nearby slide text was spoken or semantically matched to the speech. The API exposes the combined view at `GET /api/v1/videos/{job_id}/timeline`.
+
+## 5. Local/cloud boundary
 
 Local processing is the default. Cloud adapters must be disabled by default and must require:
 - explicit user opt-in;
@@ -67,7 +72,7 @@ Local processing is the default. Cloud adapters must be disabled by default and 
 
 No paid provider is configured in the initial repository.
 
-## 5. Security controls
+## 6. Security controls
 
 - Upload size and extension allowlists.
 - Randomized server-side filenames.
