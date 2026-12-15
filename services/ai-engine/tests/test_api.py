@@ -95,3 +95,33 @@ def test_rejects_upload_over_size_limit(client):
         files={"file": ("lecture.mp4", b"x" * 1025, "video/mp4")},
     )
     assert response.status_code == 413
+
+
+def test_transcription_rejects_invalid_job_id(client):
+    response = client.post("/api/v1/videos/not-a-valid-id/transcribe")
+    assert response.status_code == 400
+
+
+def test_transcription_requires_extracted_audio(client):
+    response = client.post("/api/v1/videos/" + "a" * 32 + "/transcribe")
+    assert response.status_code == 404
+
+
+def test_transcription_requires_optional_dependency(client, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "faster_whisper":
+            raise ImportError("not installed in base environment")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "audio.wav").write_bytes(b"fake audio")
+    response = client.post(f"/api/v1/videos/{job_id}/transcribe")
+    assert response.status_code == 503
+    assert "requirements-ml.txt" in response.json()["detail"]
