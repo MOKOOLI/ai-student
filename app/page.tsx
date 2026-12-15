@@ -1,0 +1,239 @@
+"use client";
+
+import { ChangeEvent, useMemo, useRef, useState } from "react";
+
+type TimelineEvent = {
+  event_id?: string;
+  event_type: string;
+  source_label?: string;
+  timestamp_seconds: number;
+  start_seconds?: number;
+  end_seconds?: number;
+  text: string;
+};
+
+type JobStatus = {
+  job_id: string;
+  status: string;
+  audio_extracted: boolean;
+  transcribed: boolean;
+  ocr_completed: boolean;
+  keyframe_count: number;
+  cloud_processing: boolean;
+};
+
+const API = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+function timecode(value: number) {
+  const seconds = Math.max(0, Math.floor(value || 0));
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  return h ? [h, m, s].map((n) => String(n).padStart(2, "0")).join(":") : [m, s].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+async function readError(response: Response) {
+  try {
+    const data = await response.json();
+    return typeof data.detail === "string" ? data.detail : JSON.stringify(data);
+  } catch {
+    return response.statusText || "Request failed";
+  }
+}
+
+export default function Home() {
+  const [file, setFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [job, setJob] = useState<JobStatus | null>(null);
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
+  const [model, setModel] = useState("base");
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const speechCount = useMemo(() => events.filter((e) => e.event_type === "speech").length, [events]);
+  const slideCount = events.length - speechCount;
+
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const next = event.target.files?.[0] || null;
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    setFile(next);
+    setVideoUrl(next ? URL.createObjectURL(next) : "");
+    setJob(null);
+    setEvents([]);
+    setError("");
+    setNotice(next ? "Ready to process locally. Nothing is sent to a cloud service." : "Your files stay on this computer's local AI engine.");
+  }
+
+  async function upload() {
+    if (!file) return;
+    setBusy("upload");
+    setError("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`${API}/api/v1/videos`, { method: "POST", body });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      const statusResponse = await fetch(`${API}/api/v1/videos/${data.job_id}`);
+      const status = statusResponse.ok ? await statusResponse.json() : {
+        job_id: data.job_id, status: data.status, audio_extracted: false, transcribed: false,
+        ocr_completed: false, keyframe_count: 0, cloud_processing: false
+      };
+      setJob(status);
+      setNotice(data.status === "uploaded_ffmpeg_missing"
+        ? "Video saved locally. FFmpeg is missing, so audio extraction could not start."
+        : "Upload complete. Video and audio are being handled by your local engine.");
+      await refreshTimeline(data.job_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not upload the video.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function refreshStatus(jobId = job?.job_id) {
+    if (!jobId) return;
+    const response = await fetch(`${API}/api/v1/videos/${jobId}`);
+    if (!response.ok) throw new Error(await readError(response));
+    setJob(await response.json());
+  }
+
+  async function refreshTimeline(jobId = job?.job_id) {
+    if (!jobId) return;
+    const response = await fetch(`${API}/api/v1/videos/${jobId}/timeline`);
+    if (response.status === 404) { setEvents([]); return; }
+    if (!response.ok) throw new Error(await readError(response));
+    const data = await response.json();
+    setEvents(Array.isArray(data.events) ? data.events : []);
+  }
+
+  async function runAction(action: "transcribe" | "keyframes" | "ocr") {
+    if (!job) return;
+    setBusy(action);
+    setError("");
+    try {
+      let response: Response;
+      if (action === "transcribe") {
+        response = await fetch(`${API}/api/v1/videos/${job.job_id}/transcribe?model_size=${model}`, { method: "POST" });
+      } else if (action === "keyframes") {
+        response = await fetch(`${API}/api/v1/videos/${job.job_id}/keyframes?interval_seconds=30&max_frames=120`, { method: "POST" });
+      } else {
+        response = await fetch(`${API}/api/v1/videos/${job.job_id}/ocr?language=eng+fas`, { method: "POST" });
+      }
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setNotice(data.message || (action === "transcribe" ? "Transcript generated." : action === "keyframes" ? "Key frames extracted." : "Slide text extracted."));
+      await refreshStatus();
+      await refreshTimeline();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Processing failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function seek(seconds: number) {
+    if (videoRef.current) {
+      videoRef.current.currentTime = seconds;
+      void videoRef.current.play().catch(() => undefined);
+    }
+  }
+
+  return (
+    <main className="shell">
+      <header className="topbar">
+        <a className="brand" href="#" aria-label="AI Student home">
+          <span className="brand-mark"><span /></span>
+          <span>ai<span className="brand-accent">student</span><small>LEARNING INTELLIGENCE</small></span>
+        </a>
+        <nav><a className="nav-active" href="#workspace">Workspace</a><a href="#how-it-works">How it works</a><span className="local-pill"><i /> LOCAL-FIRST</span></nav>
+      </header>
+
+      <section className="hero">
+        <div className="hero-copy">
+          <div className="eyebrow"><span /> YOUR PERSONAL LEARNING STUDIO</div>
+          <h1>Turn every lecture<br />into <em>lasting knowledge.</em></h1>
+          <p>Understand the ideas behind the slides. Search what was said. Jump straight to the moment that matters.</p>
+          <div className="hero-points"><span>✳ Timestamped learning</span><span>✳ Video + slide intelligence</span><span>✳ Private by design</span></div>
+        </div>
+        <div className="hero-art" aria-hidden="true">
+          <div className="orbit orbit-one" /><div className="orbit orbit-two" />
+          <div className="core"><div className="core-inner">a<span>i</span></div></div>
+          <div className="float-card card-a"><b>01</b><span>Understand</span></div>
+          <div className="float-card card-b"><b>02</b><span>Connect</span></div>
+          <div className="float-card card-c"><b>03</b><span>Remember</span></div>
+        </div>
+      </section>
+
+      <section className="workspace" id="workspace">
+        <div className="section-heading"><div><div className="eyebrow">LECTURE WORKSPACE</div><h2>Start with a learning source</h2></div><span className="step-label">01 / INGEST</span></div>
+        <div className="workspace-grid">
+          <div className="panel upload-panel">
+            <div className="panel-top"><div className="panel-icon">↥</div><div><h3>Import a lecture</h3><p>Bring your learning material into one workspace.</p></div></div>
+            <label className="dropzone">
+              <input type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,video/*" onChange={chooseFile} />
+              <span className="upload-symbol">↑</span>
+              <strong>{file ? file.name : "Drop your video here"}</strong>
+              <span>{file ? `${(file.size / (1024 * 1024)).toFixed(1)} MB · Ready to upload` : "or click to browse · MP4, MOV, MKV, WEBM"}</span>
+            </label>
+            <div className="upload-footer"><span><i /> PRIVATE LOCAL PROCESSING</span><button className="primary-button" disabled={!file || !!busy} onClick={upload}>{busy === "upload" ? "Uploading…" : "Upload lecture"} <b>↗</b></button></div>
+          </div>
+          <div className="panel privacy-panel">
+            <div className="privacy-symbol">⌘</div><div className="eyebrow">YOUR DATA. YOUR DEVICE.</div><h3>Learning stays<br />personal.</h3>
+            <p>AI Student is designed local-first. Your lecture is processed by the AI engine running on your own computer. No cloud upload is used.</p>
+            <div className="privacy-foot"><span className="check">✓</span> Cloud processing disabled</div>
+          </div>
+        </div>
+      </section>
+
+      <section className="workspace results-section">
+        <div className="section-heading"><div><div className="eyebrow">YOUR KNOWLEDGE TIMELINE</div><h2>Explore the lecture</h2></div><span className="step-label">02 / UNDERSTAND</span></div>
+        <div className="results-grid">
+          <div className="panel player-panel">
+            <div className="panel-title"><div><span className="live-dot" /> VIDEO PLAYER</div><span>{file ? "LOCAL PREVIEW" : "AWAITING VIDEO"}</span></div>
+            {videoUrl ? <video ref={videoRef} src={videoUrl} controls /> : <div className="video-placeholder"><div className="play-orb">▶</div><span>Your lecture preview will appear here</span></div>}
+            <div className="player-caption">{file ? file.name : "Import a video to begin your session"}</div>
+          </div>
+          <div className="panel process-panel">
+            <div className="panel-title"><div>PROCESSING STATUS</div><span className="status-tag">{job ? job.status.replaceAll("_", " ").toUpperCase() : "NOT STARTED"}</span></div>
+            <div className="status-list">
+              <div className={job ? "status-row done" : "status-row"}><span className="status-icon">1</span><div><b>Video imported</b><small>{job ? "Source stored by local engine" : "Waiting for upload"}</small></div><strong>{job ? "DONE" : "—"}</strong></div>
+              <div className={job?.audio_extracted ? "status-row done" : "status-row"}><span className="status-icon">2</span><div><b>Audio extracted</b><small>FFmpeg · 16 kHz mono</small></div><strong>{job?.audio_extracted ? "DONE" : "PENDING"}</strong></div>
+              <div className={job?.transcribed ? "status-row done" : "status-row"}><span className="status-icon">3</span><div><b>Speech transcript</b><small>Whisper · local CPU</small></div><strong>{job?.transcribed ? "DONE" : "PENDING"}</strong></div>
+              <div className={job?.ocr_completed ? "status-row done" : "status-row"}><span className="status-icon">4</span><div><b>Slide text</b><small>Tesseract OCR · local</small></div><strong>{job?.ocr_completed ? "DONE" : "PENDING"}</strong></div>
+            </div>
+            {job && <div className="action-area">
+              <label className="model-select">TRANSCRIPTION MODEL<select value={model} onChange={(e) => setModel(e.target.value)}><option value="base">Whisper Base · faster</option><option value="small">Whisper Small · more accurate</option></select></label>
+              <div className="action-buttons">
+                <button disabled={!!busy || !job.audio_extracted || job.transcribed} onClick={() => runAction("transcribe")}>{busy === "transcribe" ? "Transcribing…" : "Transcribe audio"}</button>
+                <button disabled={!!busy || !job.audio_extracted || !job.transcribed} onClick={() => runAction("keyframes")}>{busy === "keyframes" ? "Extracting…" : "Extract key frames"}</button>
+                <button disabled={!!busy || !job.keyframe_count || job.ocr_completed} onClick={() => runAction("ocr")}>{busy === "ocr" ? "Reading slides…" : "Read slide text"}</button>
+              </div>
+              <button className="refresh-button" disabled={!!busy} onClick={() => { void refreshStatus().then(() => refreshTimeline()).catch((e) => setError(e.message)); }}>↻ Refresh timeline</button>
+            </div>}
+          </div>
+        </div>
+        {job && <div className="timeline-panel panel">
+          <div className="timeline-head"><div><h3>Lecture moments</h3><p>Choose any moment to jump to that point in the video.</p></div><div className="timeline-counts"><span>{speechCount} <small>SPEECH</small></span><span>{slideCount} <small>SLIDES</small></span></div></div>
+          {events.length ? <div className="event-list">{events.map((event, index) => <button className="event-row" key={event.event_id || index} onClick={() => seek(event.timestamp_seconds)}>
+            <span className="event-time">{timecode(event.timestamp_seconds)}</span><span className={event.event_type === "speech" ? "event-type speech" : "event-type slide"}>{event.event_type === "speech" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{event.text}</span><span className="event-arrow">↗</span>
+          </button>)}</div> : <div className="empty-timeline"><span>⌁</span><b>Your timeline is taking shape</b><p>Transcribe the audio and extract key frames to see timestamped lecture moments here.</p></div>}
+        </div>}
+        {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
+        {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
+      </section>
+
+      <section className="how-section" id="how-it-works">
+        <div className="eyebrow">FROM CONTENT TO CLARITY</div><h2>One lecture. A whole new way to learn.</h2>
+        <div className="feature-grid">
+          <article><span>01</span><h3>Capture the context</h3><p>Bring in a lecture and preserve its original video for a connected learning experience.</p></article>
+          <article><span>02</span><h3>Connect every moment</h3><p>Keep speech and slide text as distinct, timestamped sources you can inspect.</p></article>
+          <article><span>03</span><h3>Learn with intention</h3><p>Return to the exact moment, review key ideas, and build understanding over time.</p></article>
+        </div>
+      </section>
+      <footer><a className="brand footer-brand" href="#"><span className="brand-mark"><span /></span><span>ai<span className="brand-accent">student</span></span></a><span>LEARN DEEPER. REMEMBER LONGER.</span><span>LOCAL-FIRST · BUILT FOR EVERY LEARNER</span></footer>
+    </main>
+  );
+}
