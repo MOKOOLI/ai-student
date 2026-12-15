@@ -22,6 +22,17 @@ type SearchResult = {
   frame?: string | null;
 };
 
+type AskEvidence = {
+  result_id: string;
+  source: "transcript" | "ocr";
+  source_label: string;
+  timestamp_seconds: number;
+  end_seconds: number;
+  text: string;
+  matched_terms: string[];
+  frame?: string | null;
+};
+
 type JobStatus = {
   job_id: string;
   status: string;
@@ -59,6 +70,10 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searchCount, setSearchCount] = useState<number | null>(null);
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askEvidence, setAskEvidence] = useState<AskEvidence[]>([]);
+  const [askMessage, setAskMessage] = useState("");
+  const [askStatus, setAskStatus] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -77,6 +92,10 @@ export default function Home() {
     setEvents([]);
     setSearchResults([]);
     setSearchCount(null);
+    setAskQuestion("");
+    setAskEvidence([]);
+    setAskMessage("");
+    setAskStatus("");
     setSearchQuery("");
     setError("");
     setNotice(next ? "Ready to process locally. Nothing is sent to a cloud service." : "Your files stay on this computer's local AI engine.");
@@ -139,6 +158,27 @@ export default function Home() {
       setSearchCount(typeof data.match_count === "number" ? data.match_count : 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lecture search failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function askLecture(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!job || !askQuestion.trim()) return;
+    setBusy("ask");
+    setError("");
+    setAskEvidence([]);
+    try {
+      const params = new URLSearchParams({ question: askQuestion.trim(), limit: "10" });
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/ask?${params.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setAskEvidence(Array.isArray(data.results) ? data.results : []);
+      setAskMessage(typeof data.message === "string" ? data.message : "Evidence retrieval completed.");
+      setAskStatus(typeof data.status === "string" ? data.status : "");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not search the lecture for evidence.");
     } finally {
       setBusy("");
     }
@@ -268,6 +308,18 @@ export default function Home() {
           </button>)}</div>}
           {searchCount === 0 && <div className="search-empty">No literal matches. Try a shorter word or another spelling.</div>}
           <div className="search-footnote">Search uses case-insensitive text matching. It does not generate semantic answers or claim that slide text was spoken.</div>
+        </div>}
+        {job && <div className="panel ask-panel">
+          <div className="timeline-head"><div><h3>Ask My Lecture</h3><p>Ask a question and retrieve the closest supporting moments from this lecture.</p></div><span className="step-label">EVIDENCE-BASED</span></div>
+          <form className="lecture-search" onSubmit={askLecture}>
+            <input aria-label="Ask a question about this lecture" value={askQuestion} onChange={(e) => setAskQuestion(e.target.value)} placeholder="e.g. What does the lecturer say about cell therapy?" maxLength={500} />
+            <button type="submit" disabled={!askQuestion.trim() || !!busy}>{busy === "ask" ? "Finding evidence…" : "Ask lecture"}</button>
+          </form>
+          {askMessage && <div className={askStatus === "not_found_in_processed_material" ? "search-empty" : "search-summary"}>{askMessage}</div>}
+          {askEvidence.length > 0 && <div className="event-list search-results">{askEvidence.map((item) => <button className="event-row" key={item.result_id} onClick={() => seek(item.timestamp_seconds)}>
+            <span className="event-time">{timecode(item.timestamp_seconds)}</span><span className={item.source === "transcript" ? "event-type speech" : "event-type slide"}>{item.source === "transcript" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{item.text}<small className="matched-terms">Matched: {item.matched_terms.join(", ")}</small></span><span className="event-arrow">↗</span>
+          </button>)}</div>}
+          <div className="search-footnote">This first version retrieves keyword-matched evidence; it does not yet compose a semantic answer. If no supporting text is found, it says so rather than guessing.</div>
         </div>}
         {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
