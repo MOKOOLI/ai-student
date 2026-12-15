@@ -163,6 +163,30 @@ export default function Home() {
     }
   }
 
+  async function exportNotes() {
+    if (!job) return;
+    setBusy("notes");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/notes`);
+      if (!response.ok) throw new Error(await readError(response));
+      const markdown = await response.blob();
+      const url = URL.createObjectURL(markdown);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ai-student-lecture-notes-${job.job_id.slice(0, 8)}.md`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice("Your timestamped lecture notes are ready.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not export lecture notes.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askLecture(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !askQuestion.trim()) return;
@@ -287,6 +311,7 @@ export default function Home() {
                 <button disabled={!!busy || !job.keyframe_count || job.ocr_completed} onClick={() => runAction("ocr")}>{busy === "ocr" ? "Reading slides…" : "Read slide text"}</button>
               </div>
               <button className="refresh-button" disabled={!!busy} onClick={() => { void refreshStatus().then(() => refreshTimeline()).catch((e) => setError(e.message)); }}>↻ Refresh timeline</button>
+              <button className="refresh-button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={exportNotes}>{busy === "notes" ? "Preparing notes…" : "↓ Export lecture notes (.md)"}</button>
             </div>}
           </div>
         </div>
