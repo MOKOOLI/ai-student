@@ -8,7 +8,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] Health endpoint
 - [x] Local video upload validation
 - [x] FFmpeg audio extraction
-- [ ] Automated tests on Windows 11
+- [x] API test suite authored (Windows 11 execution still pending)
 - [ ] First end-to-end local run confirmed
 
 ## Milestone 2 — Video intelligence
