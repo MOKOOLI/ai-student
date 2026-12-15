@@ -1,0 +1,97 @@
+from pathlib import Path
+from subprocess import TimeoutExpired
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    data_root = tmp_path / "ai-student-data"
+    monkeypatch.setattr(main, "DATA_ROOT", data_root)
+    monkeypatch.setattr(main, "UPLOAD_DIR", data_root / "uploads")
+    monkeypatch.setattr(main, "JOB_DIR", data_root / "jobs")
+    monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 1024)
+    return TestClient(main.app)
+
+
+def test_health_reports_local_mode(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["ffmpeg_available"] is False
+    assert response.json()["cloud_processing"] == "disabled"
+
+
+def test_rejects_unsupported_extension(client):
+    response = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.txt", b"not a video", "text/plain")},
+    )
+    assert response.status_code == 415
+
+
+def test_rejects_empty_video(client):
+    response = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"", "video/mp4")},
+    )
+    assert response.status_code == 400
+
+
+def test_saves_video_when_ffmpeg_is_missing(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
+    response = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"sample-video-bytes", "video/mp4")},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["status"] == "uploaded_ffmpeg_missing"
+    assert body["cloud_processing"] is False
+    assert Path(body["local_source"]).read_bytes() == b"sample-video-bytes"
+
+
+def test_extracts_audio_when_ffmpeg_succeeds(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: "ffmpeg.exe")
+
+    def fake_run(command, **kwargs):
+        Path(command[-1]).write_bytes(b"RIFF-test-wav")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+    response = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"sample-video-bytes", "video/mp4")},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["status"] == "audio_extracted"
+    assert Path(body["local_audio"]).read_bytes() == b"RIFF-test-wav"
+
+
+def test_returns_gateway_timeout_if_ffmpeg_times_out(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: "ffmpeg.exe")
+
+    def fake_run(command, **kwargs):
+        raise TimeoutExpired(command, timeout=1800)
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+    response = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"sample-video-bytes", "video/mp4")},
+    )
+    assert response.status_code == 504
+    assert "30-minute" in response.json()["detail"]["message"]
+
+
+def test_rejects_upload_over_size_limit(client):
+    response = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"x" * 1025, "video/mp4")},
+    )
+    assert response.status_code == 413
