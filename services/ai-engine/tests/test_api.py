@@ -519,3 +519,50 @@ def test_search_requires_existing_video_and_respects_limit(client):
     assert len(response.json()["results"]) == 2
     assert response.json()["limit"] == 2
 
+
+def test_ask_returns_ranked_timestamped_evidence_without_fabricating_answer(client):
+    job_id = "a" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        __import__("json").dumps({"segments": [
+            {"start": 12.0, "end": 14.0, "text": "Cell therapy uses living cells to treat disease."},
+            {"start": 3.0, "end": 5.0, "text": "Cells can be modified before administration."},
+        ]}), encoding="utf-8"
+    )
+    (job_dir / "ocr.json").write_text(
+        __import__("json").dumps({"results": [
+            {"frame": "frame_00004.jpg", "timestamp_seconds": 30.0, "text": "CELL THERAPY OVERVIEW"},
+        ]}), encoding="utf-8"
+    )
+
+    response = client.get(f"/api/v1/videos/{job_id}/ask?question=What%20is%20cell%20therapy")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "evidence_found"
+    assert body["answer"] is None
+    assert body["cloud_processing"] is False
+    assert body["results"][0]["timestamp_seconds"] == 12.0
+    assert body["results"][0]["source"] == "transcript"
+    assert "cell" in body["results"][0]["matched_terms"]
+
+
+def test_ask_reports_no_evidence_and_rejects_stopword_only_question(client):
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    missing = client.get(f"/api/v1/videos/{job_id}/ask?question=quantum%20gravity")
+    assert missing.status_code == 200
+    assert missing.json()["status"] == "not_found_in_processed_material"
+    assert missing.json()["answer"] is None
+    invalid = client.get(f"/api/v1/videos/{job_id}/ask?question=what%20is%20the")
+    assert invalid.status_code == 400
+
+
+def test_ask_requires_existing_video_and_valid_job_id(client):
+    missing = client.get(f"/api/v1/videos/{'c' * 32}/ask?question=cell")
+    assert missing.status_code == 404
+    invalid = client.get("/api/v1/videos/not-valid/ask?question=cell")
+    assert invalid.status_code == 400
