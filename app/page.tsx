@@ -12,6 +12,16 @@ type TimelineEvent = {
   text: string;
 };
 
+type SearchResult = {
+  result_id: string;
+  source: "transcript" | "ocr";
+  source_label: string;
+  timestamp_seconds: number;
+  end_seconds: number;
+  text: string;
+  frame?: string | null;
+};
+
 type JobStatus = {
   job_id: string;
   status: string;
@@ -46,6 +56,9 @@ export default function Home() {
   const [videoUrl, setVideoUrl] = useState("");
   const [job, setJob] = useState<JobStatus | null>(null);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchCount, setSearchCount] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -62,6 +75,9 @@ export default function Home() {
     setVideoUrl(next ? URL.createObjectURL(next) : "");
     setJob(null);
     setEvents([]);
+    setSearchResults([]);
+    setSearchCount(null);
+    setSearchQuery("");
     setError("");
     setNotice(next ? "Ready to process locally. Nothing is sent to a cloud service." : "Your files stay on this computer's local AI engine.");
   }
@@ -106,7 +122,26 @@ export default function Home() {
     if (response.status === 404) { setEvents([]); return; }
     if (!response.ok) throw new Error(await readError(response));
     const data = await response.json();
-    setEvents(Array.isArray(data.events) ? data.events : []);
+    setEvents(Array.isArray(data.timeline) ? data.timeline : []);
+  }
+
+  async function searchLecture(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!job || !searchQuery.trim()) return;
+    setBusy("search");
+    setError("");
+    try {
+      const params = new URLSearchParams({ q: searchQuery.trim(), limit: "100" });
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/search?${params.toString()}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setSearchResults(Array.isArray(data.results) ? data.results : []);
+      setSearchCount(typeof data.match_count === "number" ? data.match_count : 0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Lecture search failed.");
+    } finally {
+      setBusy("");
+    }
   }
 
   async function runAction(action: "transcribe" | "keyframes" | "ocr") {
@@ -220,6 +255,19 @@ export default function Home() {
           {events.length ? <div className="event-list">{events.map((event, index) => <button className="event-row" key={event.event_id || index} onClick={() => seek(event.timestamp_seconds)}>
             <span className="event-time">{timecode(event.timestamp_seconds)}</span><span className={event.event_type === "speech" ? "event-type speech" : "event-type slide"}>{event.event_type === "speech" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{event.text}</span><span className="event-arrow">↗</span>
           </button>)}</div> : <div className="empty-timeline"><span>⌁</span><b>Your timeline is taking shape</b><p>Transcribe the audio and extract key frames to see timestamped lecture moments here.</p></div>}
+        </div>}
+        {job && <div className="panel search-panel">
+          <div className="timeline-head"><div><h3>Search this lecture</h3><p>Find words in the transcript and extracted slide text.</p></div><span className="step-label">LOCAL TEXT SEARCH</span></div>
+          <form className="lecture-search" onSubmit={searchLecture}>
+            <input aria-label="Search lecture text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search a word or phrase…" maxLength={200} />
+            <button type="submit" disabled={!searchQuery.trim() || !!busy}>{busy === "search" ? "Searching…" : "Search lecture"}</button>
+          </form>
+          {searchCount !== null && <div className="search-summary">{searchCount} literal match{searchCount === 1 ? "" : "es"} found{searchCount > searchResults.length ? ` · showing first ${searchResults.length}` : ""}.</div>}
+          {searchResults.length > 0 && <div className="event-list search-results">{searchResults.map((result) => <button className="event-row" key={result.result_id} onClick={() => seek(result.timestamp_seconds)}>
+            <span className="event-time">{timecode(result.timestamp_seconds)}</span><span className={result.source === "transcript" ? "event-type speech" : "event-type slide"}>{result.source === "transcript" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{result.text}</span><span className="event-arrow">↗</span>
+          </button>)}</div>}
+          {searchCount === 0 && <div className="search-empty">No literal matches. Try a shorter word or another spelling.</div>}
+          <div className="search-footnote">Search uses case-insensitive text matching. It does not generate semantic answers or claim that slide text was spoken.</div>
         </div>}
         {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
