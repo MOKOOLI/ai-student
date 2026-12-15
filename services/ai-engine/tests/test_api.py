@@ -451,3 +451,71 @@ def test_timeline_rejects_unknown_video_job(client):
 def test_timeline_rejects_invalid_job_id(client):
     response = client.get("/api/v1/videos/invalid/timeline")
     assert response.status_code == 400
+
+
+def test_search_returns_case_insensitive_speech_and_ocr_matches(client):
+    import json
+
+    job_id = "e" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        json.dumps({"segments": [
+            {"start": 15.5, "end": 18.0, "text": "The CELL membrane controls transport."},
+            {"start": 3.0, "end": 4.0, "text": "Cell signaling begins here."},
+            {"start": 8.0, "end": 9.0, "text": "Mitochondria produce energy."},
+        ]}),
+        encoding="utf-8",
+    )
+    (job_dir / "ocr.json").write_text(
+        json.dumps({"results": [
+            {"frame": "frame_00002.jpg", "timestamp_seconds": 30, "text": "CELL CYCLE"},
+            {"frame": "frame_00001.jpg", "timestamp_seconds": 0, "text": "Introduction"},
+        ]}),
+        encoding="utf-8",
+    )
+
+    response = client.get(f"/api/v1/videos/{job_id}/search?q=cell")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["match_count"] == 3
+    assert [item["timestamp_seconds"] for item in body["results"]] == [3.0, 15.5, 30.0]
+    assert [item["source"] for item in body["results"]] == ["transcript", "transcript", "ocr"]
+    assert body["results"][2]["frame"] == "frame_00002.jpg"
+    assert body["search_mode"] == "case_insensitive_substring"
+    assert body["cloud_processing"] is False
+
+
+def test_search_rejects_blank_query_and_invalid_job_id(client):
+    job_id = "f" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    blank = client.get(f"/api/v1/videos/{job_id}/search?q=%20%20%20")
+    assert blank.status_code == 400
+    invalid = client.get("/api/v1/videos/invalid/search?q=cell")
+    assert invalid.status_code == 400
+
+
+def test_search_requires_existing_video_and_respects_limit(client):
+    job_id = "1" * 32
+    missing = client.get(f"/api/v1/videos/{job_id}/search?q=cell")
+    assert missing.status_code == 404
+
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        __import__("json").dumps({"segments": [
+            {"start": float(index), "end": float(index + 1), "text": "cell biology"}
+            for index in range(5)
+        ]}),
+        encoding="utf-8",
+    )
+    response = client.get(f"/api/v1/videos/{job_id}/search?q=cell&limit=2")
+    assert response.status_code == 200
+    assert response.json()["match_count"] == 5
+    assert len(response.json()["results"]) == 2
+    assert response.json()["limit"] == 2
+
