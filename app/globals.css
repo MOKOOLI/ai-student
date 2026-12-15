@@ -105,3 +105,15 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .footer-brand{font-size:17px}.footer-brand .brand-mark{width:27px;height:27px;border-radius:8px}.footer-brand .brand-mark:before{width:17px;height:17px}
 @media(max-width:850px){.shell{padding:0 24px}.hero{grid-template-columns:1fr .8fr}.hero h1{font-size:46px}.workspace-grid{grid-template-columns:1fr .8fr}.results-grid{grid-template-columns:1fr}.privacy-panel{min-height:250px}}
 @media(max-width:620px){.shell{padding:0 17px}.topbar{height:70px}nav{gap:13px}nav a:nth-child(2){display:none}.local-pill{font-size:7px;padding:7px}.hero{display:block;padding:48px 0 25px}.hero h1{font-size:43px;letter-spacing:-2px}.hero-copy>p{font-size:13px}.hero-points{gap:10px;font-size:9px}.hero-art{height:245px;margin-top:8px}.orbit-one{width:250px;height:160px}.orbit-two{height:240px}.core{width:120px;height:120px}.core-inner{font-size:43px}.card-a{left:3%;top:23px}.card-b{right:0;top:95px}.card-c{left:12%;bottom:16px}.section-heading h2{font-size:21px}.step-label{font-size:7px}.workspace-grid{grid-template-columns:1fr}.privacy-panel{min-height:230px}.upload-panel{padding:16px}.upload-footer>span{font-size:7px}.primary-button{padding:10px}.timeline-panel{padding:16px}.timeline-head{align-items:flex-start}.event-row{grid-template-columns:47px 52px 1fr 12px;gap:7px}.event-text{font-size:9px}.feature-grid{grid-template-columns:1fr}.how-section{padding:45px 0}.how-section h2{font-size:22px}footer{gap:12px;flex-wrap:wrap}footer>span:last-child{width:100%}}
+
+.search-panel{margin-top:16px;padding:22px}
+.lecture-search{display:flex;gap:9px;margin-top:16px}
+.lecture-search input{flex:1;min-width:0;border:1px solid #dfeae5;border-radius:8px;padding:11px 13px;background:#fbfdfb;color:var(--ink);font-size:11px;outline:none}
+.lecture-search input:focus{border-color:var(--teal);box-shadow:0 0 0 3px #138b8212}
+.lecture-search button{border:0;border-radius:8px;background:var(--teal);color:white;padding:0 17px;font-size:10px;font-weight:700}
+.lecture-search button:disabled{opacity:.45;cursor:not-allowed}
+.search-summary{margin-top:13px;font-size:10px;color:#5f8178;font-weight:600}
+.search-results{margin-top:10px}
+.search-empty{padding:18px 4px;color:#879895;font-size:10px}
+.search-footnote{margin-top:13px;color:#9aa8a4;font-size:9px;line-height:1.6}
+@media(max-width:620px){.search-panel{padding:16px}.lecture-search{flex-direction:column}.lecture-search button{padding:11px}}
