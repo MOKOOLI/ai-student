@@ -186,8 +186,6 @@ _WHISPER_MODELS: dict[str, Any] = {}
 @app.post("/api/v1/videos/{job_id}/transcribe")
 def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, Any]:
     """Transcribe a previously extracted audio track using local CPU inference."""
-    import re
-
     validate_job_id(job_id)
 
     if model_size not in {"base", "small"}:
@@ -541,3 +539,77 @@ def get_video_ocr(job_id: str) -> dict[str, Any]:
         return json.loads(ocr_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored OCR results could not be read.") from exc
+
+
+
+@app.get("/api/v1/videos/{job_id}/timeline")
+def get_video_timeline(job_id: str) -> dict[str, Any]:
+    """Combine speech and slide OCR as separate, independently timestamped events."""
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [
+        path for path in job_dir.glob("source.*")
+        if path.suffix.lower() in ALLOWED_EXTENSIONS
+    ] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    transcript_path = job_dir / "transcript.json"
+    ocr_path = job_dir / "ocr.json"
+    events: list[dict[str, Any]] = []
+    source_counts = {"speech": 0, "slide_ocr": 0}
+
+    try:
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for index, segment in enumerate(transcript.get("segments", []), start=1):
+                start_seconds = float(segment["start"])
+                end_seconds = float(segment["end"])
+                events.append({
+                    "event_id": f"speech-{index:06d}",
+                    "event_type": "speech",
+                    "source": "transcript",
+                    "source_label": "Speech transcript",
+                    "timestamp_seconds": start_seconds,
+                    "start_seconds": start_seconds,
+                    "end_seconds": end_seconds,
+                    "text": str(segment.get("text", "")).strip(),
+                })
+                source_counts["speech"] += 1
+
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for index, result in enumerate(ocr_output.get("results", []), start=1):
+                timestamp = float(result["timestamp_seconds"])
+                events.append({
+                    "event_id": f"slide-ocr-{index:06d}",
+                    "event_type": "slide_ocr",
+                    "source": "ocr",
+                    "source_label": "Slide text (OCR)",
+                    "timestamp_seconds": timestamp,
+                    "start_seconds": timestamp,
+                    "end_seconds": timestamp,
+                    "text": str(result.get("text", "")).strip(),
+                    "frame": result.get("frame"),
+                })
+                source_counts["slide_ocr"] += 1
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Stored transcript or OCR data is invalid and could not be added to the timeline.",
+        ) from exc
+
+    events.sort(key=lambda event: (event["timestamp_seconds"], event["event_type"]))
+    return {
+        "job_id": job_id,
+        "status": "timeline_ready",
+        "event_count": len(events),
+        "source_counts": source_counts,
+        "timeline": events,
+        "alignment_note": (
+            "Speech and slide OCR retain separate source labels and timestamps. "
+            "Temporal proximity does not imply that slide text was spoken or that "
+            "the two events have been semantically matched."
+        ),
+        "cloud_processing": False,
+    }
