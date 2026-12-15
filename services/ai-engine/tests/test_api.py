@@ -125,3 +125,61 @@ def test_transcription_requires_optional_dependency(client, monkeypatch):
     response = client.post(f"/api/v1/videos/{job_id}/transcribe")
     assert response.status_code == 503
     assert "requirements-ml.txt" in response.json()["detail"]
+
+
+def test_job_status_reports_uploaded_video(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
+    upload = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"sample-video-bytes", "video/mp4")},
+    )
+    job_id = upload.json()["job_id"]
+    response = client.get(f"/api/v1/videos/{job_id}")
+    assert response.status_code == 200
+    assert response.json()["status"] == "uploaded"
+    assert response.json()["video_saved"] is True
+    assert response.json()["audio_extracted"] is False
+    assert response.json()["cloud_processing"] is False
+
+
+def test_job_status_reports_extracted_audio(client, monkeypatch):
+    monkeypatch.setattr(main, "ffmpeg_path", lambda: "ffmpeg.exe")
+
+    def fake_run(command, **kwargs):
+        Path(command[-1]).write_bytes(b"RIFF-test-wav")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+    upload = client.post(
+        "/api/v1/videos",
+        files={"file": ("lecture.mp4", b"sample-video-bytes", "video/mp4")},
+    )
+    job_id = upload.json()["job_id"]
+    response = client.get(f"/api/v1/videos/{job_id}")
+    assert response.status_code == 200
+    assert response.json()["status"] == "audio_extracted"
+    assert response.json()["audio_extracted"] is True
+
+
+def test_job_status_rejects_unknown_job(client):
+    response = client.get("/api/v1/videos/" + "c" * 32)
+    assert response.status_code == 404
+
+
+def test_transcript_endpoint_returns_saved_transcript(client):
+    job_id = "d" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    expected = {"job_id": job_id, "language": "en", "segments": []}
+    (job_dir / "transcript.json").write_text(
+        __import__("json").dumps(expected),
+        encoding="utf-8",
+    )
+    response = client.get(f"/api/v1/videos/{job_id}/transcript")
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
+def test_transcript_endpoint_returns_404_when_missing(client):
+    response = client.get("/api/v1/videos/" + "e" * 32 + "/transcript")
+    assert response.status_code == 404
