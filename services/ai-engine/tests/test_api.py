@@ -608,3 +608,81 @@ def test_export_notes_rejects_missing_job_and_empty_processed_material(client):
 def test_export_notes_rejects_invalid_job_id(client):
     response = client.get("/api/v1/videos/invalid/notes")
     assert response.status_code == 400
+
+def test_local_llm_status_is_disabled_by_default(client, monkeypatch):
+    monkeypatch.delenv("AI_STUDENT_LLM_PROVIDER", raising=False)
+    response = client.get("/api/v1/llm/status")
+    assert response.status_code == 200
+    assert response.json()["enabled"] is False
+    assert response.json()["cloud_processing"] is False
+
+
+def test_study_guide_uses_local_ollama_and_keeps_source_citations(client, monkeypatch):
+    import json
+
+    job_id = "a" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        json.dumps({"segments": [
+            {"start": 12, "end": 14, "text": "Stem cells can self-renew."},
+        ]}), encoding="utf-8"
+    )
+    (job_dir / "ocr.json").write_text(
+        json.dumps({"results": [
+            {"timestamp_seconds": 5, "text": "STEM CELL TYPES"},
+        ]}), encoding="utf-8"
+    )
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "response": "## Overview\\nStem cells self-renew [00:00:12 | speech]."
+            }).encode("utf-8")
+
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["timeout"] = timeout
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse()
+
+    monkeypatch.setattr(main.urllib.request, "urlopen", fake_urlopen)
+    response = client.post(f"/api/v1/videos/{job_id}/study-guide")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "generated"
+    assert body["provider"] == "ollama"
+    assert body["model"] == "test-model"
+    assert body["cloud_processing"] is False
+    assert "00:00:12 | speech" in body["study_guide_markdown"]
+    assert "[00:00:05 | slide OCR]" in captured["payload"]["prompt"]
+    assert captured["url"] == "http://127.0.0.1:11434/api/generate"
+
+
+def test_local_ollama_rejects_non_loopback_url(client, monkeypatch):
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://example.com:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    response = client.get("/api/v1/llm/status")
+    assert response.status_code == 200
+    assert response.json()["available"] is False
+    assert "loopback" in response.json()["message"]
+
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    blocked = client.post(f"/api/v1/videos/{job_id}/study-guide")
+    assert blocked.status_code == 500
