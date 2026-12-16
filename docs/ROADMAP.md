@@ -1,40 +1,42 @@
 # AI Student — Implementation Roadmap
 
-The product vision includes all 12 modules. Delivery is incremental; a module is not considered complete until implemented and tested.
+The product vision includes all 12 modules. Delivery is incremental; a module is not considered complete until implemented and tested. Checkmarks below distinguish implemented code from verified local operation.
 
 ## Milestone 1 — Local foundation
 - [x] Product baseline and architecture documented
-- [x] Python API scaffold
+- [x] Python FastAPI service scaffold
 - [x] Health endpoint
-- [x] Local video upload validation
+- [x] Local video upload with extension and size validation
 - [x] FFmpeg audio extraction
 - [x] API test suite authored and passing on GitHub Actions (Windows)
-- [ ] First end-to-end local run confirmed on the user's Windows laptop
+- [ ] First end-to-end local run confirmed on the owner's Windows laptop
 
 ## Milestone 2 — Video intelligence
 - [x] Local job-status endpoint
 - [x] Local transcript retrieval endpoint
-- [x] Local speech-to-text endpoint with timestamps (real local model run pending)
+- [x] Local speech-to-text endpoint with timestamps (faster-whisper; real model run pending)
 - [x] Local FFmpeg key-frame extraction endpoint (real video run pending)
 - [x] Optional local Tesseract OCR endpoint for English/Persian (real OCR run pending)
-- [ ] Unified transcript + visual timeline
+- [x] Unified transcript + visual timeline endpoint and UI (real local workflow pending)
 
 ## Milestone 3 — Learning workspace
-- [ ] Structured lecture notes
-- [ ] Export to Markdown
-- [ ] Ask My Lecture with timestamp references
-- [ ] Search across a learner's sources
+- [x] Timestamped Markdown export combining speech and slide OCR
+- [x] Per-lecture literal text search with timestamps
+- [x] Ask My Lecture evidence retrieval with ranked excerpts and source labels
+- [x] Local Ollama study-guide generation endpoint (configuration and real model run pending)
+- [ ] Structured, pedagogically edited lecture notes with topic hierarchy and concept explanations
+- [ ] Search across multiple learner sources and sessions
 
 ## Milestone 4 — Active learning
-- [ ] Personal Tutor
-- [ ] AI Examiner
+- [ ] Personal Tutor with multi-turn, source-grounded dialogue
+- [ ] AI Examiner with generated quizzes and feedback
 - [ ] Flashcards
 - [ ] Spaced repetition and Memory Coach
 
 ## Milestone 5 — Research and documents
 - [ ] PDF, DOCX and PPTX ingestion
 - [ ] Research Assistant
-- [ ] Citation and evidence tracking
+- [ ] Citation and evidence tracking for external research sources
 - [ ] Knowledge Graph
 
 ## Milestone 6 — Complete learning suite
@@ -47,11 +49,17 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 
 ## Milestone 7 — Live and global collaboration
 - [ ] Consent-based live capture
-- [ ] Multilingual interface
-- [ ] Accessibility and localization review
-- [ ] Optional cloud sync and collaboration (only after approval)
+- [ ] Multilingual interface and localization
+- [ ] Accessibility review
+- [ ] Optional cloud sync and collaboration (only after explicit approval)
 - [ ] Deployment and operational security review
+
+## Current verification blockers
+- The repository contains implementation code for the first video-learning workflow, but this is not proof that it has run successfully on the owner's Windows laptop.
+- Whisper, Tesseract OCR and Ollama require local dependencies/models; each must be verified separately.
+- The owner's machine has 16 GB RAM and an NVIDIA Quadro P620. The current Whisper endpoint explicitly uses CPU int8; do not assume GPU acceleration.
+- Do not install large models or additional runtimes until checking what is already installed and available disk space.
 
 ## Release rule
 
-Do not mark an item complete based only on a plan or generated UI. Require code, tests or a documented manual verification.
+Do not mark an item complete based only on a plan or generated UI. Require code, tests or a documented manual verification. Keep implementation status separate from real-device verification.
