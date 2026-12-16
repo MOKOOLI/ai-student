@@ -5,6 +5,9 @@ import os
 import shutil
 import subprocess
 import uuid
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -883,3 +886,192 @@ def export_lecture_notes(job_id: str):
         media_type="text/markdown",
         headers={"Content-Disposition": f'attachment; filename="ai-student-{job_id}.md"'},
     )
+
+def _local_ollama_config() -> tuple[str, str]:
+    """Return a loopback-only Ollama endpoint and configured model."""
+    provider = os.getenv("AI_STUDENT_LLM_PROVIDER", "none").strip().lower()
+    if provider != "ollama":
+        raise HTTPException(
+            status_code=503,
+            detail="Local AI model is not enabled. Set AI_STUDENT_LLM_PROVIDER=ollama to opt in.",
+        )
+    base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(base_url)
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(
+            status_code=500,
+            detail="Ollama must use a plain HTTP loopback URL for local-only processing.",
+        )
+    model = os.getenv("OLLAMA_MODEL", "").strip()
+    if not model:
+        raise HTTPException(
+            status_code=503,
+            detail="Set OLLAMA_MODEL to the exact model tag installed in your local Ollama instance.",
+        )
+    return base_url, model
+
+
+@app.get("/api/v1/llm/status")
+def local_llm_status() -> dict[str, Any]:
+    """Report configuration only; do not contact any model or cloud service."""
+    provider = os.getenv("AI_STUDENT_LLM_PROVIDER", "none").strip().lower()
+    if provider != "ollama":
+        return {
+            "provider": "none",
+            "enabled": False,
+            "available": False,
+            "message": "Local model integration is optional and currently disabled.",
+            "cloud_processing": False,
+        }
+    try:
+        base_url, model = _local_ollama_config()
+    except HTTPException as exc:
+        return {
+            "provider": "ollama",
+            "enabled": True,
+            "available": False,
+            "message": str(exc.detail),
+            "cloud_processing": False,
+        }
+    return {
+        "provider": "ollama",
+        "enabled": True,
+        "available": None,
+        "base_url": base_url,
+        "model": model,
+        "message": "Configured for local Ollama. Availability is checked when a study guide is requested.",
+        "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/study-guide")
+def generate_local_study_guide(job_id: str) -> dict[str, Any]:
+    """Generate a source-grounded study guide using an explicitly configured local Ollama model."""
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [
+        path for path in job_dir.glob("source.*")
+        if path.suffix.lower() in ALLOWED_EXTENSIONS
+    ] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    base_url, model = _local_ollama_config()
+    evidence: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for segment in transcript.get("segments", []):
+                content = str(segment.get("text", "")).strip()
+                if content:
+                    evidence.append({
+                        "timestamp": float(segment["start"]),
+                        "source": "speech",
+                        "text": content,
+                    })
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for item in ocr_output.get("results", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    evidence.append({
+                        "timestamp": float(item["timestamp_seconds"]),
+                        "source": "slide OCR",
+                        "text": content,
+                    })
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Stored transcript or OCR data is invalid and cannot be summarized.",
+        ) from exc
+
+    if not evidence:
+        raise HTTPException(
+            status_code=409,
+            detail="Process the lecture audio or slides before generating a study guide.",
+        )
+
+    evidence.sort(key=lambda item: item["timestamp"])
+    source_lines = []
+    remaining = 14000
+    for item in evidence:
+        seconds = max(0, int(item["timestamp"]))
+        timestamp = f"{seconds // 3600:02d}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}"
+        line = f"[{timestamp} | {item['source']}] {item['text']}"
+        if len(line) > remaining:
+            if remaining > 80:
+                source_lines.append(line[:remaining] + " [source excerpt truncated]")
+            break
+        source_lines.append(line)
+        remaining -= len(line) + 1
+
+    prompt = (
+        "You are a careful study assistant. Create a useful study guide using ONLY the "
+        "lecture evidence below. Do not add outside facts, fill gaps, or invent definitions. "
+        "If evidence is incomplete or unclear, say so. Keep speech transcript and slide OCR "
+        "distinctions visible. For every substantive claim, append one or more exact source "
+        "citations copied from the evidence labels, such as [00:01:20 | speech] or "
+        "[00:02:00 | slide OCR]. If a claim cannot be cited, omit it. Do not claim that OCR "
+        "text was spoken by the lecturer. Write Markdown with sections: Overview, Key concepts, "
+        "Important details, Questions for self-check, and Unclear points to verify. "
+        "Make the guide concise and preserve technical terms.\n\n"
+        "LECTURE EVIDENCE:\n" + "\n".join(source_lines)
+    )
+    payload = json.dumps({
+        "model": model,
+        "prompt": prompt,
+        "stream": False,
+        "options": {"temperature": 0.2},
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"{base_url}/api/generate",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Local Ollama returned HTTP {exc.code}. Check the installed model and Ollama logs.",
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not reach local Ollama. Start Ollama and verify the configured model is installed.",
+        ) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Local Ollama returned an invalid response.",
+        ) from exc
+
+    generated = str(result.get("response", "")).strip()
+    if not generated:
+        raise HTTPException(status_code=502, detail="Local model returned an empty study guide.")
+    return {
+        "status": "generated",
+        "provider": "ollama",
+        "model": model,
+        "study_guide_markdown": generated,
+        "source_count": len(evidence),
+        "source_types": ["speech", "slide OCR"],
+        "cloud_processing": False,
+        "limitation": (
+            "This guide is AI-generated from local transcript/OCR evidence. Citations are "
+            "model-produced and must be checked against the original lecture; OCR and speech "
+            "recognition can contain errors."
+        ),
+    }
