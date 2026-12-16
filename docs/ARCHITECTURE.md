@@ -81,3 +81,20 @@ No paid provider is configured in the initial repository.
 - No secrets in source control.
 - Clear deletion and retention controls before production use.
 - Authentication and authorization required before multi-user cloud deployment.
+
+## 7. Optional local language model (Ollama)
+
+The API can generate a study guide with a locally running Ollama instance. This is opt-in and disabled by default.
+
+1. Install Ollama for Windows from its official website and start the local application.
+2. In a terminal, download a model that fits the available memory. Model weights are not included in this repository; downloads may be several gigabytes.
+3. Copy the optional settings from `services/ai-engine/.env.example` into the backend environment (or the shell that starts Uvicorn):
+   - `AI_STUDENT_LLM_PROVIDER=ollama`
+   - `OLLAMA_BASE_URL=http://127.0.0.1:11434`
+   - `OLLAMA_MODEL=<exact-installed-model-tag>`
+4. Restart the backend and call `GET /api/v1/llm/status` to verify the configuration.
+5. Generate a guide from a processed lecture using `POST /api/v1/videos/{job_id}/study-guide` or the Study Guide control in the web app.
+
+The backend accepts only an HTTP loopback Ollama URL, does not contact the model during health/status checks, and sends only the extracted transcript/OCR text to the local Ollama process when the user explicitly requests a guide. No cloud provider or API key is used. AI-generated claims and citations can be wrong; verify them against the original material.
+
+The user's current Windows laptop has 16 GB RAM and a 2 GB GPU. Start with a small quantized model and CPU/offloaded inference; do not assume the GPU can hold a modern model. Measure generation speed and memory use before selecting a larger model. Ollama installation, model download, and actual local inference must be performed and tested on the user's computer.
