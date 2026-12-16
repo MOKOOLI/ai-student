@@ -74,6 +74,8 @@ export default function Home() {
   const [askEvidence, setAskEvidence] = useState<AskEvidence[]>([]);
   const [askMessage, setAskMessage] = useState("");
   const [askStatus, setAskStatus] = useState("");
+  const [studyGuide, setStudyGuide] = useState("");
+  const [studyGuideModel, setStudyGuideModel] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -185,6 +187,38 @@ export default function Home() {
     } finally {
       setBusy("");
     }
+  }
+
+  async function generateStudyGuide() {
+    if (!job) return;
+    setBusy("study-guide");
+    setError("");
+    setStudyGuide("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/study-guide`, { method: "POST" });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setStudyGuide(typeof data.study_guide_markdown === "string" ? data.study_guide_markdown : "");
+      setStudyGuideModel(typeof data.model === "string" ? data.model : "local model");
+      setNotice("Study guide generated on your local device. Verify its citations against the lecture.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate the study guide.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function downloadStudyGuide() {
+    if (!studyGuide || !job) return;
+    const blob = new Blob([studyGuide], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ai-student-study-guide-${job.job_id.slice(0, 8)}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   }
 
   async function askLecture(event: FormEvent<HTMLFormElement>) {
@@ -345,6 +379,15 @@ export default function Home() {
             <span className="event-time">{timecode(item.timestamp_seconds)}</span><span className={item.source === "transcript" ? "event-type speech" : "event-type slide"}>{item.source === "transcript" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{item.text}<small className="matched-terms">Matched: {item.matched_terms.join(", ")}</small></span><span className="event-arrow">↗</span>
           </button>)}</div>}
           <div className="search-footnote">This first version retrieves keyword-matched evidence; it does not yet compose a semantic answer. If no supporting text is found, it says so rather than guessing.</div>
+          <div className="study-guide-actions">
+            <div><b>AI-generated study guide</b><p>Uses an optional local Ollama model. Nothing is sent to a cloud AI provider.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyGuide}>{busy === "study-guide" ? "Generating locally…" : "Generate study guide"}</button>
+          </div>
+          {studyGuide && <div className="study-guide-output">
+            <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
+            <pre>{studyGuide}</pre>
+            <p>AI-generated from transcript/OCR evidence. Check all citations and scientific claims against the original lecture.</p>
+          </div>}
         </div>}
         {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
