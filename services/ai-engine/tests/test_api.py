@@ -740,3 +740,71 @@ def test_flashcards_enforce_limit_and_reject_missing_job(client):
     assert response.status_code == 200
     assert response.json()["card_count"] == 1
 
+
+
+def test_flashcard_review_schedules_and_persists_good_rating(client):
+    job_id = "a" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 12, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+    ]}), encoding="utf-8")
+
+    queue = client.get(f"/api/v1/videos/{job_id}/flashcards/review")
+    assert queue.status_code == 200
+    assert queue.json()["due_count"] == 1
+    card_id = queue.json()["cards"][0]["card_id"]
+
+    reviewed = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": card_id, "rating": 2},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["rating_label"] == "good"
+    assert reviewed.json()["review"]["interval_days"] == 1
+
+    refreshed = client.get(f"/api/v1/videos/{job_id}/flashcards/review")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["due_count"] == 0
+    assert refreshed.json()["all_cards"][0]["review"]["last_rating"] == 2
+    assert (job_dir / "flashcard_reviews.json").is_file()
+
+
+def test_flashcard_review_rejects_unknown_card_and_invalid_rating(client):
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 1, "text": "Molecular signaling regulates important developmental pathways."},
+    ]}), encoding="utf-8")
+
+    unknown = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": "card-9999", "rating": 2},
+    )
+    assert unknown.status_code == 404
+    invalid = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": "card-0001", "rating": 5},
+    )
+    assert invalid.status_code == 422
+
+
+def test_flashcard_review_again_uses_short_retry_interval(client):
+    job_id = "c" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 1, "text": "Cellular differentiation controls specialized tissue development."},
+    ]}), encoding="utf-8")
+    response = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": "card-0001", "rating": 0},
+    )
+    assert response.status_code == 200
+    assert response.json()["rating_label"] == "again"
+    assert response.json()["review"]["repetitions"] == 0
+    assert response.json()["review"]["interval_days"] == 0
