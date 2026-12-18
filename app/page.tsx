@@ -33,7 +33,7 @@ type AskEvidence = {
   frame?: string | null;
 };
 
-type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; };
+type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; review?: { due: boolean; due_at: string | null; interval_days: number; repetitions: number; last_rating: number | null; }; };
 
 type JobStatus = {
   job_id: string;
@@ -79,7 +79,7 @@ export default function Home() {
   const [studyGuide, setStudyGuide] = useState("");
   const [studyGuideModel, setStudyGuideModel] = useState("");
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
-  const [revealedCards, setRevealedCards] = useState<string[]>([]);
+  const [revealedCards, setRevealedCards] = useState<string[]>([]);\n  const [reviewStates, setReviewStates] = useState<Record<string, Flashcard["review"]>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -241,6 +241,27 @@ export default function Home() {
       setNotice(data.card_count ? `${data.card_count} source-linked flashcards created locally.` : "Not enough processed text to create flashcards yet.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not generate flashcards.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function rateFlashcard(cardId: string, rating: number) {
+    if (!job) return;
+    setBusy("flashcard-review");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/flashcards/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ card_id: cardId, rating }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setReviewStates((current) => ({ ...current, [cardId]: { ...data.review, due: false } }));
+      setNotice(`Review saved locally. Next review: ${new Date(data.review.due_at).toLocaleString()}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save flashcard review.");
     } finally {
       setBusy("");
     }
@@ -422,11 +443,16 @@ export default function Home() {
             <div className="study-guide-toolbar"><span>{flashcards.length} EXTRACTIVE CARDS · LOCAL ONLY</span><span>Tap a card to reveal its answer</span></div>
             <div className="event-list">{flashcards.map((card) => {
               const revealed = revealedCards.includes(card.card_id);
-              return <button className="event-row" type="button" key={card.card_id} onClick={() => toggleFlashcard(card.card_id)}>
+              const review = reviewStates[card.card_id];
+              return <div className="event-row" key={card.card_id}>
                 <span className="event-time">{timecode(card.timestamp_seconds)}</span>
-                <span className="event-text">{revealed ? card.answer : card.question}<small className="matched-terms">{card.source_label} · {revealed ? card.evidence : "Reveal answer"}</small></span>
+                <button className="event-text flashcard-face" type="button" onClick={() => toggleFlashcard(card.card_id)}>{revealed ? card.answer : card.question}<small className="matched-terms">{card.source_label} · {revealed ? card.evidence : "Reveal answer"}</small></button>
                 <span className="event-arrow">{revealed ? "↻" : "＋"}</span>
-              </button>;
+                {revealed && <span className="flashcard-ratings" aria-label="Rate recall">
+                  {[[0, "Again"], [1, "Hard"], [2, "Good"], [3, "Easy"]].map(([rating, label]) => <button type="button" key={rating} disabled={!!busy} onClick={() => rateFlashcard(card.card_id, Number(rating))}>{label}</button>)}
+                  {review?.due_at && <small>Next: {new Date(review.due_at).toLocaleDateString()}</small>}
+                </span>}
+              </div>;
             })}</div>
             <p>Cards are mechanically extracted, not AI-validated. Check the source moment before relying on each answer.</p>
           </div>}
