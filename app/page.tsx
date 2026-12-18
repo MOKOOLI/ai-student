@@ -33,6 +33,8 @@ type AskEvidence = {
   frame?: string | null;
 };
 
+type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; };
+
 type JobStatus = {
   job_id: string;
   status: string;
@@ -76,6 +78,8 @@ export default function Home() {
   const [askStatus, setAskStatus] = useState("");
   const [studyGuide, setStudyGuide] = useState("");
   const [studyGuideModel, setStudyGuideModel] = useState("");
+  const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
+  const [revealedCards, setRevealedCards] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -96,6 +100,8 @@ export default function Home() {
     setSearchCount(null);
     setAskQuestion("");
     setAskEvidence([]);
+    setFlashcards([]);
+    setRevealedCards([]);
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
@@ -219,6 +225,31 @@ export default function Home() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  }
+
+  async function generateFlashcards() {
+    if (!job) return;
+    setBusy("flashcards");
+    setError("");
+    setFlashcards([]);
+    setRevealedCards([]);
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/flashcards?limit=40`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setFlashcards(Array.isArray(data.cards) ? data.cards : []);
+      setNotice(data.card_count ? `${data.card_count} source-linked flashcards created locally.` : "Not enough processed text to create flashcards yet.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate flashcards.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function toggleFlashcard(cardId: string) {
+    setRevealedCards((current) => current.includes(cardId)
+      ? current.filter((id) => id !== cardId)
+      : [...current, cardId]);
   }
 
   async function askLecture(event: FormEvent<HTMLFormElement>) {
@@ -383,6 +414,22 @@ export default function Home() {
             <div><b>AI-generated study guide</b><p>Uses an optional local Ollama model. Nothing is sent to a cloud AI provider.</p></div>
             <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyGuide}>{busy === "study-guide" ? "Generating locally…" : "Generate study guide"}</button>
           </div>
+          <div className="study-guide-actions">
+            <div><b>Active recall flashcards</b><p>Build local cloze cards from transcript and slide text, with timestamps and source evidence.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateFlashcards}>{busy === "flashcards" ? "Creating cards…" : "Create flashcards"}</button>
+          </div>
+          {flashcards.length > 0 && <div className="study-guide-output">
+            <div className="study-guide-toolbar"><span>{flashcards.length} EXTRACTIVE CARDS · LOCAL ONLY</span><span>Tap a card to reveal its answer</span></div>
+            <div className="event-list">{flashcards.map((card) => {
+              const revealed = revealedCards.includes(card.card_id);
+              return <button className="event-row" type="button" key={card.card_id} onClick={() => toggleFlashcard(card.card_id)}>
+                <span className="event-time">{timecode(card.timestamp_seconds)}</span>
+                <span className="event-text">{revealed ? card.answer : card.question}<small className="matched-terms">{card.source_label} · {revealed ? card.evidence : "Reveal answer"}</small></span>
+                <span className="event-arrow">{revealed ? "↻" : "＋"}</span>
+              </button>;
+            })}</div>
+            <p>Cards are mechanically extracted, not AI-validated. Check the source moment before relying on each answer.</p>
+          </div>}
           {studyGuide && <div className="study-guide-output">
             <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
             <pre>{studyGuide}</pre>
