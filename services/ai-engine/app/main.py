@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 import shutil
 import subprocess
 import uuid
@@ -11,6 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, Field
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -974,6 +976,120 @@ def generate_extractive_flashcards(job_id: str, limit: int = Query(20, ge=1, le=
         "cloud_processing": False,
         "limitation": "Cards are mechanically extracted from transcript/OCR sentences, not AI-validated questions. Review each answer and source timestamp; speech recognition and OCR may contain errors.",
     }
+
+
+class FlashcardReviewRequest(BaseModel):
+    card_id: str = Field(min_length=1, max_length=64)
+    rating: int = Field(ge=0, le=3)
+
+
+@app.get("/api/v1/videos/{job_id}/flashcards/review")
+def get_flashcard_review_queue(job_id: str) -> dict[str, Any]:
+    """Return source-grounded cards with locally persisted spaced-repetition state."""
+    validate_job_id(job_id)
+    cards_response = generate_extractive_flashcards(job_id, limit=100)
+    cards = cards_response["cards"]
+    review_path = JOB_DIR / job_id / "flashcard_reviews.json"
+    try:
+        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+        if not isinstance(reviews, dict):
+            raise ValueError("Review state must be a JSON object.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+
+    now = datetime.now(timezone.utc)
+    queue = []
+    for card in cards:
+        state = reviews.get(card["card_id"], {})
+        due_at = state.get("due_at") if isinstance(state, dict) else None
+        is_due = not due_at
+        if due_at:
+            try:
+                is_due = datetime.fromisoformat(due_at.replace("Z", "+00:00")) <= now
+            except (AttributeError, TypeError, ValueError):
+                raise HTTPException(status_code=500, detail="A saved flashcard due date is invalid.")
+        queue.append({
+            **card,
+            "review": {
+                "repetitions": int(state.get("repetitions", 0)) if isinstance(state, dict) else 0,
+                "interval_days": float(state.get("interval_days", 0)) if isinstance(state, dict) else 0,
+                "ease_factor": float(state.get("ease_factor", 2.5)) if isinstance(state, dict) else 2.5,
+                "due_at": due_at,
+                "due": is_due,
+                "last_rating": state.get("last_rating") if isinstance(state, dict) else None,
+            },
+        })
+    due_cards = [card for card in queue if card["review"]["due"]]
+    return {
+        "job_id": job_id,
+        "card_count": len(queue),
+        "due_count": len(due_cards),
+        "cards": due_cards,
+        "all_cards": queue,
+        "schedule": "local_sm2_inspired_v1",
+        "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/flashcards/review")
+def review_flashcard(job_id: str, payload: FlashcardReviewRequest) -> dict[str, Any]:
+    """Persist a learner rating and schedule the next local review."""
+    validate_job_id(job_id)
+    cards_response = generate_extractive_flashcards(job_id, limit=100)
+    known_ids = {card["card_id"] for card in cards_response["cards"]}
+    if payload.card_id not in known_ids:
+        raise HTTPException(status_code=404, detail="Flashcard was not found in this lecture.")
+    review_path = JOB_DIR / job_id / "flashcard_reviews.json"
+    try:
+        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+        if not isinstance(reviews, dict):
+            raise ValueError("Review state must be a JSON object.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+
+    previous = reviews.get(payload.card_id, {})
+    repetitions = int(previous.get("repetitions", 0)) if isinstance(previous, dict) else 0
+    interval = float(previous.get("interval_days", 0)) if isinstance(previous, dict) else 0
+    ease = float(previous.get("ease_factor", 2.5)) if isinstance(previous, dict) else 2.5
+    now = datetime.now(timezone.utc)
+    if payload.rating == 0:  # Again
+        repetitions = 0
+        interval = 0
+        due = now + timedelta(minutes=10)
+    elif payload.rating == 1:  # Hard
+        interval = max(1, interval * 1.2) if interval else 1
+        repetitions += 1
+        ease = max(1.3, ease - 0.15)
+        due = now + timedelta(days=interval)
+    elif payload.rating == 2:  # Good
+        interval = 1 if repetitions == 0 else 3 if repetitions == 1 else max(1, interval * ease)
+        repetitions += 1
+        due = now + timedelta(days=interval)
+    else:  # Easy
+        interval = 4 if repetitions == 0 else max(4, interval * ease * 1.3)
+        repetitions += 1
+        ease = min(3.0, ease + 0.15)
+        due = now + timedelta(days=interval)
+
+    state = {
+        "repetitions": repetitions,
+        "interval_days": round(interval, 3),
+        "ease_factor": round(ease, 3),
+        "due_at": due.isoformat().replace("+00:00", "Z"),
+        "last_reviewed_at": now.isoformat().replace("+00:00", "Z"),
+        "last_rating": payload.rating,
+    }
+    reviews[payload.card_id] = state
+    review_path.write_text(json.dumps(reviews, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "job_id": job_id,
+        "card_id": payload.card_id,
+        "review": state,
+        "rating_label": ["again", "hard", "good", "easy"][payload.rating],
+        "cloud_processing": False,
+    }
+
+
 
 
 
