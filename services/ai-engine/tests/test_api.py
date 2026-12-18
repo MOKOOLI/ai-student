@@ -686,3 +686,57 @@ def test_local_ollama_rejects_non_loopback_url(client, monkeypatch):
     (job_dir / "source.mp4").write_bytes(b"video")
     blocked = client.post(f"/api/v1/videos/{job_id}/study-guide")
     assert blocked.status_code == 500
+
+
+
+def test_flashcards_create_timestamped_extractive_cards_from_transcript_and_ocr(client):
+    import json
+
+    job_id = "c" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 42.5, "end": 46, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+    ]}), encoding="utf-8")
+    (job_dir / "ocr.json").write_text(json.dumps({"results": [
+        {"timestamp_seconds": 60, "text": "Photosynthesis converts light energy into chemical energy in plants.", "frame": "frame_00002.jpg"},
+    ]}), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/flashcards")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["generation_method"] == "extractive_cloze"
+    assert body["card_count"] == 2
+    assert body["cards"][0]["source"] == "transcript"
+    assert body["cards"][0]["timestamp"] == "00:00:42"
+    assert "_____" in body["cards"][0]["question"]
+    assert body["cards"][0]["answer"] == "phosphorylation"
+    assert body["cards"][1]["source"] == "ocr"
+    assert body["cards"][1]["frame"] == "frame_00002.jpg"
+    assert body["cloud_processing"] is False
+
+
+def test_flashcards_require_processed_text_and_validate_job(client):
+    assert client.get("/api/v1/videos/not-valid/flashcards").status_code == 400
+    job_id = "d" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    assert client.get(f"/api/v1/videos/{job_id}/flashcards").status_code == 409
+
+
+def test_flashcards_enforce_limit_and_reject_missing_job(client):
+    assert client.get(f"/api/v1/videos/{'e' * 32}/flashcards").status_code == 404
+    job_id = "1" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 1, "text": "Cellular differentiation controls specialized tissue development."},
+        {"start": 2, "text": "Molecular signaling regulates important developmental pathways."},
+    ]}), encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/flashcards?limit=1")
+    assert response.status_code == 200
+    assert response.json()["card_count"] == 1
+
