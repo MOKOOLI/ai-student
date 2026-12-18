@@ -887,6 +887,96 @@ def export_lecture_notes(job_id: str):
         headers={"Content-Disposition": f'attachment; filename="ai-student-{job_id}.md"'},
     )
 
+
+@app.get("/api/v1/videos/{job_id}/flashcards")
+def generate_extractive_flashcards(job_id: str, limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+    """Create transparent, extractive cloze cards from saved lecture text."""
+    import re
+
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [p for p in job_dir.glob("source.*") if p.suffix.lower() in ALLOWED_EXTENSIONS] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    entries: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for segment in transcript.get("segments", []):
+                content = str(segment.get("text", "")).strip()
+                if content:
+                    entries.append({"timestamp_seconds": float(segment["start"]), "source": "transcript", "source_label": "Speech transcript", "text": content})
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for item in ocr_output.get("results", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    entries.append({"timestamp_seconds": float(item["timestamp_seconds"]), "source": "ocr", "source_label": "Slide text (OCR)", "text": content, "frame": item.get("frame")})
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored transcript or OCR data is invalid and cannot produce flashcards.") from exc
+
+    if not entries:
+        raise HTTPException(status_code=409, detail="Process lecture audio or slides before generating flashcards.")
+
+    stop_words = {
+        "about", "after", "again", "also", "among", "because", "before", "being", "between",
+        "could", "during", "every", "first", "from", "have", "into", "itself", "more", "most",
+        "other", "over", "should", "some", "such", "than", "that", "their", "there", "these",
+        "they", "this", "those", "through", "under", "until", "using", "very", "were", "what",
+        "when", "where", "which", "while", "with", "would", "your", "برای", "چگونه", "درباره",
+        "است", "هست", "این", "آنها", "شود", "شده", "کردن",
+    }
+    cards: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in sorted(entries, key=lambda item: item["timestamp_seconds"]):
+        for sentence in re.split(r"(?<=[.!?؟])\s+|\n+", entry["text"]):
+            sentence = sentence.strip(" \t-•")
+            words = re.findall(r"[^\W_]+", sentence, flags=re.UNICODE)
+            if len(words) < 6 or len(sentence) < 35:
+                continue
+            candidates = [w for w in words if len(w) >= 5 and w.casefold() not in stop_words and not w.isdigit()]
+            if not candidates:
+                continue
+            answer = max(candidates, key=lambda w: (len(w), -words.index(w)))
+            key = (entry["source"], sentence.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            cloze = re.sub(re.escape(answer), "_____", sentence, count=1, flags=re.IGNORECASE)
+            seconds = max(0, int(entry["timestamp_seconds"]))
+            timestamp = f"{seconds // 3600:02d}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}"
+            cards.append({
+                "card_id": f"card-{len(cards) + 1:04d}",
+                "question": f"Complete the statement: {cloze}",
+                "answer": answer,
+                "source": entry["source"],
+                "source_label": entry["source_label"],
+                "timestamp_seconds": entry["timestamp_seconds"],
+                "timestamp": timestamp,
+                "evidence": sentence,
+                "frame": entry.get("frame"),
+                "generation_method": "extractive_cloze",
+            })
+            if len(cards) >= limit:
+                break
+        if len(cards) >= limit:
+            break
+
+    return {
+        "job_id": job_id,
+        "status": "generated" if cards else "insufficient_text",
+        "generation_method": "extractive_cloze",
+        "card_count": len(cards),
+        "cards": cards,
+        "cloud_processing": False,
+        "limitation": "Cards are mechanically extracted from transcript/OCR sentences, not AI-validated questions. Review each answer and source timestamp; speech recognition and OCR may contain errors.",
+    }
+
+
+
 def _local_ollama_config() -> tuple[str, str]:
     """Return a loopback-only Ollama endpoint and configured model."""
     provider = os.getenv("AI_STUDENT_LLM_PROVIDER", "none").strip().lower()
