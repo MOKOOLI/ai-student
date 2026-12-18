@@ -34,7 +34,7 @@ Python FastAPI service in `services/ai-engine`:
 - Optional local Whisper transcription
 - Key-frame extraction
 - Optional Tesseract OCR
-- Combined speech/slide timeline with source provenance
+- Combined speech/slide timeline with source provenance\n- Source-grounded extractive flashcards\n- Local spaced-repetition review queue with persistent Again/Hard/Good/Easy scheduling
 
 ### Web application
 
