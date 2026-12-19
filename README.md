@@ -64,6 +64,7 @@ Next.js App Router frontend:
 - `GET /api/v1/research/documents` — list indexed PDFs and metadata.
 - `GET /api/v1/research/documents/{document_id}` — retrieve page-numbered text and heuristically detected paper sections.
 - `GET /api/v1/research/search?q=term&max_results=20` — literal case-insensitive search across indexed PDFs with page-level snippets.
+- `GET /api/v1/research/compare?document_ids=id1,id2` — align detected Abstract/Methods/Results/Discussion/Conclusion/Limitations sections across 2–10 indexed PDFs, preserving page references; no scientific synthesis or quality scoring.
 - Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
 - Common standalone headings (Abstract, Introduction, Methods, Results, Discussion, Conclusion, Limitations and References) are detected heuristically. This can miss nonstandard layouts and is not a validated document parser.
 - Search is literal substring matching, not semantic retrieval. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
