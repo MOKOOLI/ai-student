@@ -785,9 +785,10 @@ def test_flashcard_review_rejects_unknown_card_and_invalid_rating(client):
         json={"card_id": "card-9999", "rating": 2},
     )
     assert unknown.status_code == 404
+    card_id = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"][0]["card_id"]
     invalid = client.post(
         f"/api/v1/videos/{job_id}/flashcards/review",
-        json={"card_id": "card-0001", "rating": 5},
+        json={"card_id": card_id, "rating": 5},
     )
     assert invalid.status_code == 422
 
@@ -800,9 +801,10 @@ def test_flashcard_review_again_uses_short_retry_interval(client):
     (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
         {"start": 1, "text": "Cellular differentiation controls specialized tissue development."},
     ]}), encoding="utf-8")
+    card_id = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"][0]["card_id"]
     response = client.post(
         f"/api/v1/videos/{job_id}/flashcards/review",
-        json={"card_id": "card-0001", "rating": 0},
+        json={"card_id": card_id, "rating": 0},
     )
     assert response.status_code == 200
     assert response.json()["rating_label"] == "again"
