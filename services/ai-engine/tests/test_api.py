@@ -1326,7 +1326,7 @@ def test_research_evidence_matrix_extracts_keyword_evidence_with_provenance(clie
     assert "CAR T-cell infusion" in body["matrix"]["intervention"][0]["text"]
     assert body["matrix"]["comparator"][0]["page_end"] == 4
     assert body["matrix"]["outcomes"][0]["page_start"] == 5
-    assert "does not validated" not in " ".join(body["limitations"])
+    assert any("not validated study annotations" in item for item in body["limitations"])
 
 
 def test_research_evidence_matrix_validates_document_and_reports_empty_fields(client):
