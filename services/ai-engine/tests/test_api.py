@@ -14,6 +14,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATA_ROOT", data_root)
     monkeypatch.setattr(main, "UPLOAD_DIR", data_root / "uploads")
     monkeypatch.setattr(main, "JOB_DIR", data_root / "jobs")
+    monkeypatch.setattr(main, "RESEARCH_DIR", data_root / "research")
     monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 1024)
     return TestClient(main.app)
 
