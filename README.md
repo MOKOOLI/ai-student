@@ -38,6 +38,7 @@ Python FastAPI service in `services/ai-engine`:
 - Source-grounded extractive flashcards
 - Local spaced-repetition review queue with persistent Again/Hard/Good/Easy scheduling
 - Adaptive 7-day study plan based on due reviews and recorded quiz mistakes
+- Multi-turn Personal Tutor API using keyword-ranked lecture evidence and an explicitly configured loopback-only Ollama model
 
 ### Web application
 
