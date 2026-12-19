@@ -52,6 +52,7 @@ Next.js App Router frontend:
 - Local multiple-choice quizzes with evidence-backed answer checking
 - Adaptive 7-day study plan using actual review and quiz history
 - Multi-turn Personal Tutor chat with timestamped supporting excerpts and locally persisted session history
+- Interactive lecture Knowledge Graph with clickable concept evidence and explicit non-causal relationship semantics
 
 ## Run locally
 
