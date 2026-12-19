@@ -29,9 +29,11 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 
 ## Milestone 4 — Active learning
 - [ ] Personal Tutor with multi-turn, source-grounded dialogue
-- [ ] AI Examiner with generated quizzes and feedback
-- [ ] Flashcards
-- [ ] Spaced repetition and Memory Coach
+- [ ] AI Examiner with semantically generated quizzes, explanations and adaptive feedback
+- [x] First deterministic, source-grounded multiple-choice quiz engine with local answer checking (API tests pass; local end-to-end run pending)
+- [x] Source-grounded extractive flashcards with evidence and timestamps (API tests pass; local end-to-end run pending)
+- [x] Local spaced-repetition scheduling with persistent per-lecture review state (API tests pass; local end-to-end run pending)
+- [ ] Memory Coach with learner-level review analytics and mastery tracking
 
 ## Milestone 5 — Research and documents
 - [ ] PDF, DOCX and PPTX ingestion
