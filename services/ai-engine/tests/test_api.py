@@ -1271,3 +1271,25 @@ def test_research_library_search_validates_query_and_result_limit(client):
     assert client.get("/api/v1/research/search?q=cell&max_results=101").status_code == 422
     assert client.get("/api/v1/research/search?q=missing").json()["count"] == 0
 
+
+
+def test_research_section_detection_keeps_page_provenance():
+    pages = [
+        {"page_number": 1, "text": "ABSTRACT\nWe evaluated a cell therapy approach.\nINTRODUCTION\nBackground details."},
+        {"page_number": 2, "text": "METHODS\nPatients were enrolled.\nRESULTS\nResponse was observed."},
+    ]
+    sections = main.extract_research_sections(pages)
+    assert [section["heading"] for section in sections] == ["Abstract", "Introduction", "Methods", "Results"]
+    assert sections[0]["page_start"] == 1
+    assert sections[1]["page_end"] == 1
+    assert sections[2]["page_start"] == 2
+    assert "Patients were enrolled." in sections[2]["text"]
+    assert sections[2]["detection_method"] == "standalone_heading_heuristic"
+
+
+def test_research_section_detection_does_not_infer_missing_sections():
+    sections = main.extract_research_sections([
+        {"page_number": 1, "text": "A paragraph about cell therapy without formal headings."}
+    ])
+    assert sections == []
+
