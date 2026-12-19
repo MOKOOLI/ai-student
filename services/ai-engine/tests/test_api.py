@@ -1373,6 +1373,52 @@ def test_research_evidence_matrix_validates_document_and_reports_empty_fields(cl
     assert any("absent field" in item for item in body["limitations"])
 
 
+def test_research_evidence_compare_aligns_provenance_without_synthesis(client):
+    ids = ["1" * 32, "2" * 32]
+    papers = [
+        {
+            "filename": "trial-a.pdf",
+            "metadata": {"filename": "trial-a.pdf", "page_count": 5},
+            "sections": [{"heading": "Methods", "heading_as_found": "METHODS",
+                          "page_start": 2, "page_end": 3,
+                          "text": "This was a prospective cohort study. Patients received CAR T-cell infusion."}],
+            "pages": [{"page_number": 2, "text": "This was a prospective cohort study."},
+                      {"page_number": 3, "text": "Patients received CAR T-cell infusion."}],
+        },
+        {
+            "filename": "trial-b.pdf",
+            "metadata": {"filename": "trial-b.pdf", "page_count": 7},
+            "sections": [{"heading": "Results", "heading_as_found": "RESULTS",
+                          "page_start": 6, "page_end": 7,
+                          "text": "Overall survival increased in the treated group."}],
+            "pages": [{"page_number": 6, "text": "Overall survival increased in the treated group."}],
+        },
+    ]
+    for document_id, paper in zip(ids, papers):
+        directory = main.RESEARCH_DIR / document_id
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "document.json").write_text(json.dumps({
+            "metadata": paper["metadata"], "sections": paper["sections"], "pages": paper["pages"],
+        }), encoding="utf-8")
+
+    response = client.get(f"/api/v1/research/evidence-compare?document_ids={','.join(ids)}")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["document_count"] == 2
+    assert body["evidence_count"] >= 3
+    assert body["categories"]["study_design"][0]["filename"] == "trial-a.pdf"
+    assert body["categories"]["study_design"][0]["page_start"] == 2
+    assert body["categories"]["results"][0]["document_id"] == ids[1]
+    assert body["cloud_processing"] is False
+    assert any("No pooled effect" in item for item in body["limitations"])
+
+
+def test_research_evidence_compare_validates_selection_and_missing_documents(client):
+    assert client.get("/api/v1/research/evidence-compare?document_ids=bad").status_code == 422
+    assert client.get(f"/api/v1/research/evidence-compare?document_ids={'a' * 32},{'b' * 32}").status_code == 404
+    assert client.get(f"/api/v1/research/evidence-compare?document_ids={'z' * 32},{'b' * 32}").status_code == 400
+
+
 def test_research_compare_aligns_sections_without_claiming_synthesis(client):
     ids = ["c" * 32, "d" * 32]
     papers = [
