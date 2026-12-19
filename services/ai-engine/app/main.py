@@ -989,6 +989,11 @@ class QuizAttemptRequest(BaseModel):
     selected_option_index: int = Field(ge=0, le=3)
 
 
+class TutorRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    session_id: str | None = Field(default=None, min_length=32, max_length=32)
+
+
 def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
     cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
     unique_answers = sorted({str(card["answer"]).strip() for card in cards if str(card["answer"]).strip()}, key=str.casefold)
@@ -1365,6 +1370,144 @@ def local_llm_status() -> dict[str, Any]:
         "model": model,
         "message": "Configured for local Ollama. Availability is checked when a study guide is requested.",
         "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/tutor")
+def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
+    """Answer lecture questions with a loopback-only model and server-selected evidence."""
+    import re
+
+    validate_job_id(job_id)
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be blank.")
+    job_dir = JOB_DIR / job_id
+    if not any(path.is_file() for path in job_dir.glob("source.*")):
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+        "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
+        "the", "this", "to", "was", "what", "when", "where", "which", "who",
+        "why", "with", "ی", "و", "از", "به", "در", "را", "که", "چی", "چه",
+        "چگونه", "چرا", "است", "هست", "برای", "این", "آن", "یک", "های",
+    }
+    tokens = [t.casefold() for t in re.findall(r"[^\W_]+", question, flags=re.UNICODE)
+              if len(t) > 1 and t.casefold() not in stop_words]
+    if not tokens:
+        raise HTTPException(status_code=400, detail="Please include a meaningful topic word.")
+
+    evidence: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for index, segment in enumerate(transcript.get("segments", []), start=1):
+                content = str(segment.get("text", "")).strip()
+                matched = sorted({t for t in tokens if t in content.casefold()})
+                if matched:
+                    evidence.append({
+                        "evidence_id": f"E{len(evidence) + 1}",
+                        "source": "speech transcript",
+                        "timestamp_seconds": float(segment["start"]),
+                        "text": content[:1800],
+                        "matched_terms": matched,
+                    })
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for index, item in enumerate(ocr.get("results", []), start=1):
+                content = str(item.get("text", "")).strip()
+                matched = sorted({t for t in tokens if t in content.casefold()})
+                if matched:
+                    evidence.append({
+                        "evidence_id": f"E{len(evidence) + 1}",
+                        "source": "slide OCR",
+                        "timestamp_seconds": float(item["timestamp_seconds"]),
+                        "text": content[:1800],
+                        "frame": item.get("frame"),
+                        "matched_terms": matched,
+                    })
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored lecture evidence is invalid.") from exc
+
+    evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["timestamp_seconds"]))
+    evidence = evidence[:8]
+    if not evidence:
+        raise HTTPException(status_code=409, detail="No matching evidence was found in the processed lecture. No answer was generated.")
+
+    base_url, model = _local_ollama_config()
+    sessions_path = job_dir / "tutor_sessions.json"
+    try:
+        sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
+        if not isinstance(sessions, dict):
+            raise ValueError("Invalid tutor session store")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved tutor sessions are invalid.") from exc
+
+    session_id = payload.session_id or uuid.uuid4().hex
+    session = sessions.get(session_id, {"messages": []})
+    if not isinstance(session, dict) or not isinstance(session.get("messages", []), list):
+        raise HTTPException(status_code=500, detail="Saved tutor session is invalid.")
+    history = session.get("messages", [])[-8:]
+    evidence_text = "\n".join(
+        f"[{item['evidence_id']} | {item['timestamp_seconds']:.1f}s | {item['source']}] {item['text']}"
+        for item in evidence
+    )
+    history_text = "\n".join(
+        f"{m.get('role', 'user')}: {str(m.get('content', ''))[:1200]}"
+        for m in history if isinstance(m, dict)
+    )
+    prompt = (
+        "You are a careful personal tutor. Answer the learner's latest question using ONLY the "
+        "provided lecture evidence and short conversation history. Do not use outside knowledge. "
+        "If the evidence does not establish an answer, say exactly what is missing and ask a useful "
+        "clarifying question. Explain clearly, define only terms supported by the evidence, and "
+        "distinguish transcript from slide OCR. Never invent timestamps, sources, experiments, or facts. "
+        "Do not create citations; the application attaches evidence separately. Reply in the same language "
+        "as the learner.\n\nCONVERSATION:\n" + history_text +
+        "\n\nLECTURE EVIDENCE:\n" + evidence_text +
+        "\n\nLATEST QUESTION:\n" + question
+    )
+    request = urllib.request.Request(
+        f"{base_url}/api/generate",
+        data=json.dumps({"model": model, "prompt": prompt, "stream": False,
+                         "options": {"temperature": 0.1}}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Local Ollama returned HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Local Ollama is unavailable. Start it and verify the configured model.") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Local Ollama returned an invalid response.") from exc
+
+    answer = str(result.get("response", "")).strip()
+    if not answer:
+        raise HTTPException(status_code=502, detail="Local tutor model returned an empty answer.")
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    messages = history + [
+        {"role": "user", "content": question, "created_at": now},
+        {"role": "assistant", "content": answer, "created_at": now,
+         "evidence_ids": [item["evidence_id"] for item in evidence]},
+    ]
+    sessions[session_id] = {"messages": messages[-20:], "updated_at": now}
+    sessions_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "job_id": job_id,
+        "session_id": session_id,
+        "answer": answer,
+        "evidence": evidence,
+        "history": messages[-20:],
+        "model": model,
+        "provider": "ollama",
+        "cloud_processing": False,
+        "limitation": "Answers are generated locally from keyword-retrieved lecture excerpts. The model may misinterpret evidence; verify important claims against the cited source moments.",
     }
 
 
