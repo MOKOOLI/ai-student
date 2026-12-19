@@ -59,6 +59,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 
 ## Current verification blockers
 - The repository contains implementation code for the first video-learning workflow, but this is not proof that it has run successfully on the owner's Windows laptop.
+- Personal Tutor retrieval is keyword-based rather than semantic; local Ollama must be configured and tested on-device.
 - Whisper, Tesseract OCR and Ollama require local dependencies/models; each must be verified separately.
 - The owner's machine has 16 GB RAM and an NVIDIA Quadro P620. The current Whisper endpoint explicitly uses CPU int8; do not assume GPU acceleration.
 - Do not install large models or additional runtimes until checking what is already installed and available disk space.
