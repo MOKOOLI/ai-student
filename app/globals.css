@@ -150,3 +150,22 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .quiz-feedback p{margin:7px 0;line-height:1.6}
 .quiz-feedback button{border:0;background:transparent;color:inherit;padding:0;font-size:9px;font-weight:800}
 @media(max-width:620px){.quiz-options{grid-template-columns:1fr}}
+
+.plan-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0 16px}
+.plan-metrics>div{border:1px solid #e3ece8;border-radius:9px;padding:12px;background:#fbfdfb}
+.plan-metrics strong{display:block;color:#1c5e50;font-size:22px;line-height:1.2}
+.plan-metrics small{display:block;margin-top:5px;color:#7a8e88;font-size:9px}
+.plan-days{display:grid;gap:8px}
+.plan-day{border:1px solid #e6eeea;border-radius:9px;padding:12px}
+.plan-day-head{display:flex;align-items:center;gap:10px;color:#36564d;font-size:10px}
+.plan-day-head>b{letter-spacing:.08em}
+.plan-day-head>span{color:#7c9088}
+.plan-day-head>small{margin-left:auto;color:#6b8d81;font-size:9px}
+.plan-task{display:flex;align-items:center;gap:9px;padding:9px 2px 2px;color:#536c63;font-size:10px}
+.plan-task-dot{width:7px;height:7px;flex:none;border-radius:50%;background:#48a88c}
+.plan-task>span:nth-child(2){flex:1}
+.plan-task small{display:block;color:#91a19b;font-size:8px;margin-top:3px}
+.plan-task>b{font-size:9px;color:#6e8d81}
+.plan-rest{margin:9px 0 0;color:#9aa8a2;font-size:9px}
+.plan-overflow{padding:10px;border-radius:7px;background:#fff7ed;color:#8d6543;font-size:9px;line-height:1.6}
+@media(max-width:620px){.plan-metrics{gap:6px}.plan-metrics>div{padding:9px}.plan-metrics strong{font-size:18px}}
