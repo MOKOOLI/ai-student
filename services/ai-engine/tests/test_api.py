@@ -1063,3 +1063,45 @@ def test_lecture_knowledge_graph_validates_limits_and_missing_source(client):
     )
     assert client.get(f"/api/v1/videos/{job_id}/knowledge-graph?max_concepts=2").status_code == 422
     assert client.get(f"/api/v1/videos/{'0' * 32}/knowledge-graph").status_code == 404
+
+
+def test_learner_knowledge_graph_merges_concepts_across_lectures_with_provenance(client):
+    import json
+
+    job_ids = ["a" * 32, "b" * 32]
+    lecture_text = [
+        "Mitochondria generate cellular energy through oxidative phosphorylation. Ribosomes synthesize proteins by translating messenger RNA. Mitochondria and ribosomes are cellular structures.",
+        "Mitochondria generate cellular energy through oxidative phosphorylation. Photosynthesis converts sunlight into chemical energy in green plants. Mitochondria support cellular energy production.",
+    ]
+    for job_id, text in zip(job_ids, lecture_text):
+        job_dir = main.JOB_DIR / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "source.mp4").write_bytes(b"video")
+        (job_dir / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": 10, "text": text}]
+        }), encoding="utf-8")
+
+    response = client.get("/api/v1/knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "learner_local_library"
+    assert body["cloud_processing"] is False
+    assert body["processed_lecture_count"] == 2
+    assert body["available_lecture_count"] == 2
+    assert set(body["processed_job_ids"]) == set(job_ids)
+    mitochondria = next(node for node in body["nodes"] if node["label"].casefold() == "mitochondria")
+    assert mitochondria["lecture_count"] == 2
+    assert set(mitochondria["job_ids"]) == set(job_ids)
+    assert all(item["job_id"] in job_ids for item in mitochondria["evidence"])
+    assert all(edge["relation"] == "co-mentioned-within-lecture" for edge in body["edges"])
+    assert "not evidence of causality" in " ".join(body["limitations"])
+
+
+def test_learner_knowledge_graph_validates_limits_and_handles_empty_library(client):
+    assert client.get("/api/v1/knowledge-graph?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/knowledge-graph?max_concepts=2").status_code == 422
+    response = client.get("/api/v1/knowledge-graph")
+    assert response.status_code == 200
+    assert response.json()["processed_lecture_count"] == 0
+    assert response.json()["nodes"] == []
+    assert response.json()["edges"] == []
