@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -72,6 +74,150 @@ def health() -> dict[str, Any]:
         "local_data_directory": str(DATA_ROOT),
         "cloud_processing": "disabled",
     }
+
+
+RESEARCH_DIR = DATA_ROOT / "research"
+MAX_RESEARCH_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
+MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
+MAX_RESEARCH_PAGE_CHARS = 30000
+MAX_RESEARCH_TOTAL_CHARS = 2_000_000
+
+
+def validate_document_id(document_id: str) -> None:
+    if len(document_id) != 32 or any(ch not in "0123456789abcdef" for ch in document_id.lower()):
+        raise HTTPException(status_code=400, detail="Invalid research document ID.")
+
+
+@app.post("/api/v1/research/documents")
+async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Store a PDF locally and extract page-numbered text with explicit provenance."""
+    RESEARCH_DIR.mkdir(parents=True, exist_ok=True)
+    original_name = Path(file.filename or "document.pdf").name
+    if Path(original_name).suffix.lower() != ".pdf":
+        raise HTTPException(status_code=415, detail="Only PDF research documents are supported.")
+    document_id = uuid.uuid4().hex
+    document_dir = RESEARCH_DIR / document_id
+    document_dir.mkdir(parents=True, exist_ok=False)
+    pdf_path = document_dir / "source.pdf"
+    total = 0
+    digest = hashlib.sha256()
+    try:
+        with pdf_path.open("wb") as destination:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > MAX_RESEARCH_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"PDF exceeds the {MAX_RESEARCH_UPLOAD_BYTES // (1024 * 1024)} MB research upload limit.",
+                    )
+                digest.update(chunk)
+                destination.write(chunk)
+    except Exception:
+        shutil.rmtree(document_dir, ignore_errors=True)
+        raise
+    finally:
+        await file.close()
+
+    if total == 0:
+        shutil.rmtree(document_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail="The uploaded PDF is empty.")
+    try:
+        raw = pdf_path.read_bytes()
+        if not raw.startswith(b"%PDF-"):
+            raise ValueError("Missing PDF file signature.")
+        reader = PdfReader(io.BytesIO(raw), strict=False)
+        if reader.is_encrypted:
+            shutil.rmtree(document_dir, ignore_errors=True)
+            raise HTTPException(status_code=422, detail="Encrypted PDFs are not supported. Upload an unlocked copy.")
+        page_count = len(reader.pages)
+        if page_count == 0:
+            raise HTTPException(status_code=422, detail="The PDF contains no pages.")
+        if page_count > MAX_RESEARCH_PAGES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"PDF has {page_count} pages; the limit is {MAX_RESEARCH_PAGES}.",
+            )
+        pages: list[dict[str, Any]] = []
+        total_chars = 0
+        for page_number, page in enumerate(reader.pages, start=1):
+            try:
+                extracted = (page.extract_text() or "").strip()
+            except Exception:
+                extracted = ""
+            remaining = max(0, MAX_RESEARCH_TOTAL_CHARS - total_chars)
+            bounded = extracted[:min(MAX_RESEARCH_PAGE_CHARS, remaining)]
+            truncated = len(bounded) < len(extracted)
+            total_chars += len(bounded)
+            pages.append({
+                "page_number": page_number,
+                "text": bounded,
+                "character_count": len(bounded),
+                "text_truncated": truncated,
+                "extraction_status": "text_extracted" if bounded else "no_text_detected",
+            })
+        searchable_pages = sum(1 for page in pages if page["text"])
+        metadata = {
+            "document_id": document_id,
+            "filename": original_name,
+            "file_size_bytes": total,
+            "sha256": digest.hexdigest(),
+            "page_count": page_count,
+            "searchable_pages": searchable_pages,
+            "scanned_or_empty_pages": page_count - searchable_pages,
+            "extracted_characters": total_chars,
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "extraction_method": "pypdf_page_text_extraction",
+            "cloud_processing": False,
+            "limitations": [
+                "Text extraction does not perform OCR; scanned/image-only pages are reported without invented text.",
+                "Tables, equations, columns and reading order may be imperfect in extracted PDF text.",
+                "No paper metadata, DOI, authorship or scientific claims are inferred from the filename.",
+            ],
+        }
+        (document_dir / "document.json").write_text(
+            json.dumps({"metadata": metadata, "pages": pages}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except HTTPException:
+        shutil.rmtree(document_dir, ignore_errors=True)
+        raise
+    except Exception as exc:
+        shutil.rmtree(document_dir, ignore_errors=True)
+        raise HTTPException(status_code=422, detail="The uploaded file could not be read as a valid PDF.") from exc
+
+    return {"status": "indexed", **metadata}
+
+
+@app.get("/api/v1/research/documents")
+def list_research_documents() -> dict[str, Any]:
+    """List local research PDFs without returning their extracted full text."""
+    if not RESEARCH_DIR.is_dir():
+        return {"documents": [], "count": 0, "cloud_processing": False}
+    documents = []
+    for document_file in RESEARCH_DIR.glob("*/document.json"):
+        try:
+            stored = json.loads(document_file.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            if isinstance(metadata, dict):
+                documents.append(metadata)
+        except (OSError, json.JSONDecodeError):
+            continue
+    documents.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    return {"documents": documents, "count": len(documents), "cloud_processing": False}
+
+
+@app.get("/api/v1/research/documents/{document_id}")
+def get_research_document(document_id: str) -> dict[str, Any]:
+    """Return page-numbered extracted text for one locally stored research PDF."""
+    validate_document_id(document_id)
+    document_file = RESEARCH_DIR / document_id / "document.json"
+    if not document_file.is_file():
+        raise HTTPException(status_code=404, detail="Research document was not found.")
+    try:
+        stored = json.loads(document_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored research document is invalid.") from exc
+    return {**stored, "cloud_processing": False}
 
 
 @app.post("/api/v1/videos")
