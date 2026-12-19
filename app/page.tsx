@@ -42,6 +42,9 @@ type KnowledgeNode = { id: string; label: string; mentions: number; sources: str
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
+type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
+type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
+
 type StudyPlan = {
   progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
   scheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
@@ -104,6 +107,7 @@ export default function Home() {
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
   const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
+  const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -381,6 +385,22 @@ export default function Home() {
       setNotice(`Knowledge graph created: ${data.concept_count} concepts and ${data.relationship_count} co-mentions.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not build the knowledge graph.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadLearningAnalytics() {
+    setBusy("learning-analytics");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/learning-analytics?max_jobs=50&max_concepts=100`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setLearningAnalytics(data);
+      setNotice(`Learning analytics refreshed across ${data.processed_lecture_count} local lectures.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load learning analytics.");
     } finally {
       setBusy("");
     }
@@ -674,6 +694,32 @@ export default function Home() {
             <p>AI-generated from transcript/OCR evidence. Check all citations and scientific claims against the original lecture.</p>
           </div>}
         </div>}
+        <section className="panel learner-analytics-panel">
+          <div className="timeline-head">
+            <div><h3>My Learning Intelligence</h3><p>Observed review and quiz signals aggregated across your local lecture library.</p></div>
+            <button type="button" disabled={!!busy} onClick={loadLearningAnalytics}>{busy === "learning-analytics" ? "Analyzing…" : learningAnalytics ? "Refresh analytics" : "Analyze my learning"}</button>
+          </div>
+          {learningAnalytics ? <>
+            <div className="plan-metrics analytics-metrics">
+              <div><strong>{learningAnalytics.processed_lecture_count}</strong><small>Lectures analyzed</small></div>
+              <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
+              <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts}</strong><small>Incorrect attempts</small></div>
+            </div>
+            <div className="kg-metrics">
+              <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
+              <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
+              <span><b>{learningAnalytics.summary.quiz_attempts}</b> quiz attempts</span>
+              <span><b>{learningAnalytics.concepts.length}</b> concepts shown</span>
+            </div>
+            {learningAnalytics.concepts.length ? <div className="analytics-concept-list">{learningAnalytics.concepts.map((concept) => <article className="analytics-concept" key={concept.concept_id}>
+              <div><b>{concept.label}</b><small>{concept.lecture_count} lecture{concept.lecture_count === 1 ? "" : "s"} · {concept.flashcard_count} cards · {concept.review_events} review records</small></div>
+              <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts}</strong><small>incorrect</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
+              <span className={concept.signal === "repeated_quiz_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
+            </article>)}</div> : <p className="search-empty">No concept-level learning activity is available yet. Process lectures and complete reviews or quizzes first.</p>}
+            {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
+            <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </> : <p className="search-footnote">This analyzes local saved progress only. Select Analyze my learning to aggregate signals across lectures.</p>}
+        </section>
         {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
       </section>
