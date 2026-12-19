@@ -125,7 +125,8 @@ export default function Home() {
   const [researchLibraryResults, setResearchLibraryResults] = useState<Array<{document_id:string;filename:string;page_number:number;excerpt:string;match_count_on_page:number;evidence_location:string}>>([]);
   const [researchLibrarySearched, setResearchLibrarySearched] = useState(false);
   const [researchCompareIds, setResearchCompareIds] = useState<string[]>([]);
-  const [researchComparison, setResearchComparison] = useState<ResearchComparisonDocument[]>([]);\n  const [researchEvidenceMatrix, setResearchEvidenceMatrix] = useState<ResearchEvidenceMatrix | null>(null);
+  const [researchComparison, setResearchComparison] = useState<ResearchComparisonDocument[]>([]);
+  const [researchEvidenceMatrix, setResearchEvidenceMatrix] = useState<ResearchEvidenceMatrix | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
