@@ -79,7 +79,8 @@ export default function Home() {
   const [studyGuide, setStudyGuide] = useState("");
   const [studyGuideModel, setStudyGuideModel] = useState("");
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
-  const [revealedCards, setRevealedCards] = useState<string[]>([]);\n  const [reviewStates, setReviewStates] = useState<Record<string, Flashcard["review"]>>({});
+  const [revealedCards, setRevealedCards] = useState<string[]>([]);
+  const [reviewStates, setReviewStates] = useState<Record<string, Flashcard["review"]>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
