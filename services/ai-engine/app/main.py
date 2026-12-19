@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -951,7 +952,7 @@ def generate_extractive_flashcards(job_id: str, limit: int = Query(20, ge=1, le=
             seconds = max(0, int(entry["timestamp_seconds"]))
             timestamp = f"{seconds // 3600:02d}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}"
             cards.append({
-                "card_id": f"card-{len(cards) + 1:04d}",
+                "card_id": f"card-{hashlib.sha1((entry['source'] + '|' + sentence.casefold()).encode('utf-8')).hexdigest()[:16]}",
                 "question": f"Complete the statement: {cloze}",
                 "answer": answer,
                 "source": entry["source"],
