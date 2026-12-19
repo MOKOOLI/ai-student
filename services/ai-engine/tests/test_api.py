@@ -1047,6 +1047,7 @@ def test_lecture_knowledge_graph_has_provenance_and_limited_edge_semantics(clien
     assert body["concept_count"] > 0
     assert all(node["evidence"] and node["sources"] for node in body["nodes"])
     assert all(edge["relation"] == "co-mentioned" and edge["evidence"] for edge in body["edges"])
+    assert body["relationship_count"] > 0, "shared source segments should create co-mention links"
     assert "does not establish a causal" in " ".join(body["limitations"])
     assert any(item["timestamp_seconds"] == 12.5 for node in body["nodes"] for item in node["evidence"])
 
