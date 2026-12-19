@@ -38,6 +38,9 @@ type QuizQuestion = { quiz_id: string; card_id: string; question: string; option
 type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
 type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
 type TutorEvidence = { evidence_id: string; source: string; timestamp_seconds: number; text: string; frame?: string | null };
+type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
+type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
+type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
 type StudyPlan = {
   progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
@@ -99,7 +102,7 @@ export default function Home() {
   const [tutorQuestion, setTutorQuestion] = useState("");
   const [tutorSessionId, setTutorSessionId] = useState("");
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
-  const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
+  const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);\n  const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -130,7 +133,7 @@ export default function Home() {
     setTutorQuestion("");
     setTutorSessionId("");
     setTutorMessages([]);
-    setTutorEvidence([]);
+    setTutorEvidence([]);\n    setKnowledgeGraph(null);
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
@@ -364,6 +367,23 @@ export default function Home() {
     }
   }
 
+  async function buildKnowledgeGraph() {
+    if (!job) return;
+    setBusy("knowledge-graph");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/knowledge-graph?max_concepts=60`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setKnowledgeGraph(data);
+      setNotice(`Knowledge graph created: ${data.concept_count} concepts and ${data.relationship_count} co-mentions.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the knowledge graph.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askPersonalTutor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !tutorQuestion.trim()) return;
@@ -555,6 +575,19 @@ export default function Home() {
             </form>
             {tutorEvidence.length > 0 && <div className="tutor-evidence"><b>SUPPORTING LECTURE MOMENTS</b>{tutorEvidence.map((item) => <button type="button" key={item.evidence_id} onClick={() => seek(item.timestamp_seconds)}><span>{item.evidence_id} · {timecode(item.timestamp_seconds)} · {item.source}</span><small>{item.text}</small></button>)}</div>}
             <p className="search-footnote">Requires Ollama running locally and AI_STUDENT_LLM_PROVIDER=ollama with OLLAMA_MODEL set. No cloud model is called. Answers may misinterpret transcript/OCR; verify important claims against the source.</p>
+          </section>
+          <section className="knowledge-graph-workspace">
+            <div className="timeline-head"><div><h3>Lecture Knowledge Graph</h3><p>Extracted concepts and their co-occurrence in the same source segment.</p></div><button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={buildKnowledgeGraph}>{busy === "knowledge-graph" ? "Mapping concepts…" : knowledgeGraph ? "Refresh graph" : "Build knowledge graph"}</button></div>
+            {knowledgeGraph && <>
+              <div className="kg-metrics"><span><b>{knowledgeGraph.concept_count}</b> concepts</span><span><b>{knowledgeGraph.relationship_count}</b> co-mentions</span></div>
+              <div className="kg-node-list">{knowledgeGraph.nodes.map((node) => <article className="kg-node" key={node.id}><div><b>{node.label}</b><small>{node.mentions} extracted mention{node.mentions === 1 ? "" : "s"} · {node.sources.join(" + ")}</small></div>{node.evidence[0] && <button type="button" onClick={() => seek(node.evidence[0].timestamp_seconds)}>{timecode(node.evidence[0].timestamp_seconds)} ↗</button>}</article>)}</div>
+              {knowledgeGraph.edges.length > 0 && <div className="kg-edge-list"><b>CO-MENTION RELATIONSHIPS</b>{knowledgeGraph.edges.slice(0, 30).map((edge) => {
+                const left = knowledgeGraph.nodes.find((node) => node.id === edge.source)?.label || edge.source;
+                const right = knowledgeGraph.nodes.find((node) => node.id === edge.target)?.label || edge.target;
+                return <button type="button" key={edge.id} onClick={() => edge.evidence[0] && seek(edge.evidence[0].timestamp_seconds)}><span>{left} <i>↔</i> {right}</span><small>{edge.weight} shared source segment{edge.weight === 1 ? "" : "s"} · {edge.evidence[0] ? timecode(edge.evidence[0].timestamp_seconds) : ""}</small></button>;
+              })}</div>}
+              <ul className="kg-limitations">{knowledgeGraph.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </>}
           </section>
           <div className="search-footnote">This first version retrieves keyword-matched evidence; it does not yet compose a semantic answer. If no supporting text is found, it says so rather than guessing.</div>
           <div className="study-guide-actions">
