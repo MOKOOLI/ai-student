@@ -36,6 +36,9 @@ type AskEvidence = {
 type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; review?: { due: boolean; due_at: string | null; interval_days: number; repetitions: number; last_rating: number | null; }; };
 type QuizQuestion = { quiz_id: string; card_id: string; question: string; options: string[]; source_label: string; timestamp_seconds: number; evidence: string; };
 type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
+type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
+type TutorEvidence = { evidence_id: string; source: string; timestamp_seconds: number; text: string; frame?: string | null };
+
 type StudyPlan = {
   progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
   scheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
@@ -93,6 +96,10 @@ export default function Home() {
   const [quizSelections, setQuizSelections] = useState<Record<string, number>>({});
   const [quizResults, setQuizResults] = useState<Record<string, QuizResult>>({});
   const [studyPlan, setStudyPlan] = useState<StudyPlan | null>(null);
+  const [tutorQuestion, setTutorQuestion] = useState("");
+  const [tutorSessionId, setTutorSessionId] = useState("");
+  const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
+  const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -120,6 +127,10 @@ export default function Home() {
     setQuizSelections({});
     setQuizResults({});
     setStudyPlan(null);
+    setTutorQuestion("");
+    setTutorSessionId("");
+    setTutorMessages([]);
+    setTutorEvidence([]);
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
@@ -353,6 +364,31 @@ export default function Home() {
     }
   }
 
+  async function askPersonalTutor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!job || !tutorQuestion.trim()) return;
+    setBusy("tutor");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/tutor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: tutorQuestion.trim(), session_id: tutorSessionId || undefined }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setTutorSessionId(data.session_id);
+      setTutorMessages(data.history || []);
+      setTutorEvidence(data.evidence || []);
+      setTutorQuestion("");
+      setNotice("Personal Tutor answered using local Ollama and lecture evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Personal Tutor could not answer.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askLecture(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !askQuestion.trim()) return;
@@ -510,6 +546,16 @@ export default function Home() {
           {askEvidence.length > 0 && <div className="event-list search-results">{askEvidence.map((item) => <button className="event-row" key={item.result_id} onClick={() => seek(item.timestamp_seconds)}>
             <span className="event-time">{timecode(item.timestamp_seconds)}</span><span className={item.source === "transcript" ? "event-type speech" : "event-type slide"}>{item.source === "transcript" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{item.text}<small className="matched-terms">Matched: {item.matched_terms.join(", ")}</small></span><span className="event-arrow">↗</span>
           </button>)}</div>}
+          <section className="tutor-workspace">
+            <div className="timeline-head"><div><h3>Personal Tutor</h3><p>Multi-turn tutoring grounded in this lecture, using your local Ollama model.</p></div><span className="step-label">LOCAL MODEL</span></div>
+            {tutorMessages.length > 0 && <div className="tutor-messages">{tutorMessages.map((message, index) => <article className={message.role === "user" ? "tutor-message user" : "tutor-message assistant"} key={index}><b>{message.role === "user" ? "YOU" : "TUTOR"}</b><p>{message.content}</p></article>)}</div>}
+            <form className="lecture-search" onSubmit={askPersonalTutor}>
+              <input aria-label="Ask the personal tutor" value={tutorQuestion} onChange={(e) => setTutorQuestion(e.target.value)} placeholder="Ask a follow-up about this lecture…" maxLength={1000} />
+              <button type="submit" disabled={!tutorQuestion.trim() || !!busy}>{busy === "tutor" ? "Thinking locally…" : "Ask tutor"}</button>
+            </form>
+            {tutorEvidence.length > 0 && <div className="tutor-evidence"><b>SUPPORTING LECTURE MOMENTS</b>{tutorEvidence.map((item) => <button type="button" key={item.evidence_id} onClick={() => seek(item.timestamp_seconds)}><span>{item.evidence_id} · {timecode(item.timestamp_seconds)} · {item.source}</span><small>{item.text}</small></button>)}</div>}
+            <p className="search-footnote">Requires Ollama running locally and AI_STUDENT_LLM_PROVIDER=ollama with OLLAMA_MODEL set. No cloud model is called. Answers may misinterpret transcript/OCR; verify important claims against the source.</p>
+          </section>
           <div className="search-footnote">This first version retrieves keyword-matched evidence; it does not yet compose a semantic answer. If no supporting text is found, it says so rather than guessing.</div>
           <div className="study-guide-actions">
             <div><b>AI-generated study guide</b><p>Uses an optional local Ollama model. Nothing is sent to a cloud AI provider.</p></div>
