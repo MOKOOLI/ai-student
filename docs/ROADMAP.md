@@ -40,7 +40,8 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [ ] PDF, DOCX and PPTX ingestion
 - [ ] Research Assistant
 - [ ] Citation and evidence tracking for external research sources
-- [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links (semantic cross-document graph pending)
+- [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
+- [x] Learner-wide local Knowledge Graph merging normalized concepts across lectures with per-document evidence provenance (API tests authored; UI integration and on-device verification pending)
 
 ## Milestone 6 — Complete learning suite
 - [ ] Problem Solver
@@ -60,7 +61,8 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 ## Current verification blockers
 - The repository contains implementation code for the first video-learning workflow, but this is not proof that it has run successfully on the owner's Windows laptop.
 - Personal Tutor retrieval is keyword-based rather than semantic; local Ollama must be configured and tested on-device.
-- The first Knowledge Graph is a within-lecture co-occurrence map; it does not yet infer semantic, causal, hierarchical, or cross-document relationships.
+- Knowledge Graph now aggregates exact-label concepts across local lectures and preserves per-lecture evidence. It aggregates only within-lecture co-mention edges; it does not infer synonyms, translations, semantic, causal, or hierarchical relationships.
+- The learner-wide graph is currently an API capability; the web UI still needs a library-level view and cross-lecture navigation.
 - Whisper, Tesseract OCR and Ollama require local dependencies/models; each must be verified separately.
 - The owner's machine has 16 GB RAM and an NVIDIA Quadro P620. The current Whisper endpoint explicitly uses CPU int8; do not assume GPU acceleration.
 - Do not install large models or additional runtimes until checking what is already installed and available disk space.
