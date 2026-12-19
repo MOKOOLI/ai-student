@@ -810,3 +810,84 @@ def test_flashcard_review_again_uses_short_retry_interval(client):
     assert response.json()["rating_label"] == "again"
     assert response.json()["review"]["repetitions"] == 0
     assert response.json()["review"]["interval_days"] == 0
+
+
+def test_lecture_quiz_is_source_grounded_and_does_not_expose_answer_key(client):
+    import json
+
+    job_id = "f" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+    ]}), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/quiz?limit=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["question_count"] == 2
+    assert body["cloud_processing"] is False
+    question = body["questions"][0]
+    assert len(question["options"]) >= 2
+    assert question["quiz_id"].startswith("quiz-")
+    assert "correct_option_index" not in question
+    assert "correct_answer" not in question
+    assert question["evidence"]
+
+
+def test_quiz_attempt_is_checked_and_persisted_locally(client):
+    import json
+
+    job_id = "9" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+    ]}), encoding="utf-8")
+
+    question = client.get(f"/api/v1/videos/{job_id}/quiz").json()["questions"][0]
+    card_id = question["card_id"]
+    quiz_id = question["quiz_id"]
+    full_question = main._build_lecture_quiz(job_id, 10)[0]
+    correct_index = full_question["correct_option_index"]
+
+    response = client.post(
+        f"/api/v1/videos/{job_id}/quiz/attempts",
+        json={"quiz_id": quiz_id, "selected_option_index": correct_index},
+    )
+    assert response.status_code == 200
+    assert response.json()["is_correct"] is True
+    assert response.json()["card_id"] == card_id
+    assert response.json()["evidence"]
+    saved = json.loads((job_dir / "quiz_attempts.json").read_text(encoding="utf-8"))
+    assert len(saved) == 1
+    assert saved[0]["is_correct"] is True
+
+
+def test_quiz_attempt_rejects_unknown_question_and_out_of_range_choice(client):
+    import json
+
+    job_id = "8" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+    ]}), encoding="utf-8")
+
+    unknown = client.post(
+        f"/api/v1/videos/{job_id}/quiz/attempts",
+        json={"quiz_id": "quiz-not-real", "selected_option_index": 0},
+    )
+    assert unknown.status_code == 404
+    question = client.get(f"/api/v1/videos/{job_id}/quiz").json()["questions"][0]
+    invalid = client.post(
+        f"/api/v1/videos/{job_id}/quiz/attempts",
+        json={"quiz_id": question["quiz_id"], "selected_option_index": 3},
+    )
+    assert invalid.status_code == 422
