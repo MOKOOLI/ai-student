@@ -306,3 +306,14 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .research-matrix-evidence p{margin:0;color:#52675c;font-size:10px;line-height:1.65;overflow-wrap:anywhere}
 .research-matrix-evidence small{display:block;margin-top:6px;color:#91a096;font-size:9px}
 @media(max-width:620px){.research-matrix-grid{grid-template-columns:1fr}.research-evidence-matrix{padding:10px}}
+
+/* Cross-paper evidence alignment preserves each paper as an independent source. */
+.research-evidence-comparison{display:grid;gap:12px;margin:18px 0;padding:14px;border:1px solid #dce9e1;border-radius:10px;background:#f8fbf9}
+.research-evidence-comparison-category{display:grid;gap:8px;padding:12px;border:1px solid #e1ebe5;border-radius:8px;background:#fff}
+.research-evidence-comparison-category h4{margin:0;color:#527360;font-size:11px;text-transform:capitalize;letter-spacing:.04em}
+.research-evidence-comparison-category article{padding:9px 0;border-top:1px solid #edf2ee}
+.research-evidence-comparison-category article p{margin:0;color:#52675c;font-size:10px;line-height:1.7;overflow-wrap:anywhere}
+.research-evidence-comparison-category article small{display:block;margin-top:6px;color:#87988d;font-size:9px;overflow-wrap:anywhere}
+.research-compare-toolbar{flex-wrap:wrap}
+.research-compare-toolbar button+button{background:#edf5f0!important;border-color:#cfe1d7!important;color:#426b55!important}
+@media(max-width:620px){.research-evidence-comparison{padding:10px}}
