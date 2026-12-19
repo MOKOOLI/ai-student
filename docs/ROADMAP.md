@@ -28,7 +28,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [ ] Search across multiple learner sources and sessions
 
 ## Milestone 4 — Active learning
-- [ ] Personal Tutor with multi-turn, source-grounded dialogue
+- [x] First Personal Tutor with multi-turn, keyword-retrieved source-grounded dialogue and local Ollama (API tests pass; local end-to-end run pending)
 - [x] First transparent adaptive 7-day study planner using due reviews and actual quiz mistakes (API tests pass; local end-to-end run pending)
 - [ ] AI Examiner with semantically generated quizzes, explanations and adaptive feedback
 - [x] First deterministic, source-grounded multiple-choice quiz engine with local answer checking (API tests pass; local end-to-end run pending)
