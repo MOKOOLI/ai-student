@@ -43,9 +43,10 @@ type KnowledgeEdge = { id: string; source: string; target: string; relation: str
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
-type ResearchDocument = { document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
+type ResearchSection = { section_id: string; heading: string; heading_as_found: string; page_start: number; page_end: number; text: string; character_count: number; detection_method: string };
+type ResearchDocument = { recognized_sections?: number; document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
 type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
-type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; cloud_processing: boolean };
+type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
 
 type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
 
@@ -653,6 +654,13 @@ export default function Home() {
               <button type="submit" disabled={!researchQuery.trim()}>Search PDF</button>
             </form>
             {researchSearch && <p className="search-summary">{researchMatches.length} page{researchMatches.length === 1 ? "" : "s"} contain this exact text.</p>}
+            {!researchSearch && selectedResearch.sections?.length > 0 && <div className="research-sections">
+              <div className="research-list-heading"><b>DETECTED PAPER SECTIONS</b><span>{selectedResearch.sections.length} headings · heuristic</span></div>
+              {selectedResearch.sections.map((section) => <article className="research-section-card" key={section.section_id}>
+                <div><b>{section.heading}</b><span>Pages {section.page_start}{section.page_end !== section.page_start ? `–${section.page_end}` : ""}</span></div>
+                {section.text ? <p>{section.text}</p> : <small>No text captured under this heading.</small>}
+              </article>)}
+            </div>}
             <div className="research-page-list">{(researchSearch ? researchMatches : selectedResearch.pages).map((page) => <article className="research-page" key={page.page_number}>
               <div><b>PAGE {page.page_number}</b><span>{page.extraction_status === "text_extracted" ? `${page.character_count.toLocaleString()} characters` : "No extractable text"}</span></div>
               {page.text ? <p>{page.text}</p> : <p className="research-no-text">No text was extracted from this page. It may be scanned or image-only; OCR is not yet enabled.</p>}
