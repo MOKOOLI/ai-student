@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 import shutil
 import subprocess
@@ -81,6 +82,65 @@ MAX_RESEARCH_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) *
 MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
 MAX_RESEARCH_PAGE_CHARS = 30000
 MAX_RESEARCH_TOTAL_CHARS = 2_000_000
+
+
+RESEARCH_SECTION_ALIASES = {
+    "abstract": "Abstract",
+    "summary": "Abstract",
+    "introduction": "Introduction",
+    "background": "Introduction",
+    "materials and methods": "Methods",
+    "methods": "Methods",
+    "methodology": "Methods",
+    "study design": "Methods",
+    "results": "Results",
+    "findings": "Results",
+    "discussion": "Discussion",
+    "conclusion": "Conclusion",
+    "conclusions": "Conclusion",
+    "limitations": "Limitations",
+    "references": "References",
+    "bibliography": "References",
+    "acknowledgements": "Acknowledgements",
+    "acknowledgments": "Acknowledgements",
+}
+
+
+def extract_research_sections(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detect common standalone paper headings; retain page provenance and heuristic limits."""
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for page in pages:
+        page_number = int(page.get("page_number", 0))
+        page_text = str(page.get("text", ""))
+        for raw_line in page_text.splitlines():
+            line = raw_line.strip().strip("#").strip()
+            if not line or len(line) > 90:
+                if current is not None and line:
+                    current["text"] += line + "\n"
+                    current["page_end"] = page_number
+                continue
+            candidate = re.sub(r"^\s*(?:(?:\d+(?:\.\d+)*|[IVX]+)[.)]?\s+)", "", line)
+            candidate = re.sub(r"\s*[:.]\s*$", "", candidate).casefold()
+            label = RESEARCH_SECTION_ALIASES.get(candidate)
+            if label:
+                current = {
+                    "section_id": f"section-{len(sections) + 1}",
+                    "heading": label,
+                    "heading_as_found": line,
+                    "page_start": page_number,
+                    "page_end": page_number,
+                    "text": "",
+                    "detection_method": "standalone_heading_heuristic",
+                }
+                sections.append(current)
+            elif current is not None:
+                current["text"] += line + "\n"
+                current["page_end"] = page_number
+    for section in sections:
+        section["text"] = section["text"].strip()[:40000]
+        section["character_count"] = len(section["text"])
+    return sections
 
 
 def validate_document_id(document_id: str) -> None:
@@ -175,7 +235,7 @@ async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, An
             ],
         }
         (document_dir / "document.json").write_text(
-            json.dumps({"metadata": metadata, "pages": pages}, ensure_ascii=False, indent=2),
+            json.dumps({"metadata": metadata, "pages": pages, "sections": sections}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
     except HTTPException:
