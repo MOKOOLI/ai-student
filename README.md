@@ -31,7 +31,7 @@
 
 Python FastAPI service in `services/ai-engine`:
 - Local video ingestion and FFmpeg audio extraction
-- Local research PDF ingestion with page-numbered text extraction, SHA-256 integrity metadata, and explicit scanned-page detection (no cloud OCR)
+- Local research PDF ingestion with page-numbered text extraction, SHA-256 integrity metadata, explicit scanned-page detection, heuristic paper-section detection and cross-document literal search (no cloud OCR)
 - Optional local Whisper transcription
 - Key-frame extraction
 - Optional Tesseract OCR
@@ -64,7 +64,7 @@ Next.js App Router frontend:
 - `GET /api/v1/research/documents` — list indexed PDFs and metadata.
 - `GET /api/v1/research/documents/{document_id}` — retrieve page-numbered extracted text.
 - Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
-- Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
+- Common standalone headings (Abstract, Introduction, Methods, Results, Discussion, Conclusion, Limitations and References) are detected heuristically; heading detection can miss nonstandard layouts and is not a validated document parser.\n- Search is literal substring matching, not semantic retrieval. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
 
 ## Run locally
 
