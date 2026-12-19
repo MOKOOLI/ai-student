@@ -1149,7 +1149,7 @@ def build_learner_knowledge_graph(
     infer relationships merely because concepts occur in different lectures.
     """
     ensure_workspace()
-    job_dirs = sorted(
+    eligible_job_dirs = sorted(
         (
             path for path in JOB_DIR.iterdir()
             if path.is_dir()
@@ -1162,7 +1162,8 @@ def build_learner_knowledge_graph(
         ),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
-    )[:max_jobs]
+    )
+    job_dirs = eligible_job_dirs[:max_jobs]
 
     merged_nodes: dict[str, dict[str, Any]] = {}
     merged_edges: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1258,7 +1259,7 @@ def build_learner_knowledge_graph(
         "status": "generated",
         "scope": "learner_local_library",
         "processed_lecture_count": len(processed_jobs),
-        "available_lecture_count": len(job_dirs),
+        "available_lecture_count": len(eligible_job_dirs),
         "processed_job_ids": processed_jobs,
         "skipped_lectures": skipped_jobs,
         "concept_count": len(nodes),
