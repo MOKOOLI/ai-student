@@ -429,6 +429,66 @@ def get_research_evidence_matrix(document_id: str) -> dict[str, Any]:
     }
 
 
+@app.get("/api/v1/research/evidence-compare")
+def compare_research_evidence(
+    document_ids: str = Query(..., min_length=1, max_length=329),
+) -> dict[str, Any]:
+    """Align extracted study-field evidence across 2–10 local PDFs without synthesizing findings."""
+    ids = list(dict.fromkeys(item.strip().lower() for item in document_ids.split(",") if item.strip()))
+    if len(ids) < 2 or len(ids) > 10:
+        raise HTTPException(status_code=422, detail="Select between 2 and 10 distinct research documents.")
+    for document_id in ids:
+        validate_document_id(document_id)
+
+    aligned: dict[str, list[dict[str, Any]]] = {key: [] for key in RESEARCH_MATRIX_CATEGORIES}
+    documents: list[dict[str, Any]] = []
+    for document_id in ids:
+        path = RESEARCH_DIR / document_id / "document.json"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail=f"Research document {document_id} was not found.")
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=500, detail="A stored research document is invalid.") from exc
+        metadata = stored.get("metadata", {})
+        sections = stored.get("sections", [])
+        pages = stored.get("pages", [])
+        if not isinstance(metadata, dict) or not isinstance(sections, list) or not isinstance(pages, list):
+            raise HTTPException(status_code=500, detail="A stored research document has an unsupported structure.")
+        filename = str(metadata.get("filename", "Research PDF"))
+        matrix = build_research_evidence_matrix(sections, pages)
+        count = sum(len(items) for items in matrix.values())
+        documents.append({
+            "document_id": document_id,
+            "filename": filename,
+            "page_count": int(metadata.get("page_count") or len(pages)),
+            "evidence_count": count,
+        })
+        for category, items in matrix.items():
+            for item in items:
+                aligned[category].append({
+                    **item,
+                    "document_id": document_id,
+                    "filename": filename,
+                })
+
+    return {
+        "documents": documents,
+        "categories": {key: items for key, items in aligned.items() if items},
+        "document_count": len(documents),
+        "evidence_count": sum(len(items) for items in aligned.values()),
+        "method": "per_document_keyword_triggered_sentence_alignment",
+        "cloud_processing": False,
+        "limitations": [
+            "Evidence is grouped by keyword category only; snippets are not semantically equivalent or directly comparable measurements.",
+            "No pooled effect, study-quality score, causal conclusion, ranking, or scientific consensus is calculated.",
+            "An absent category means no matching sentence was extracted, not that the paper lacks the information.",
+            "Page references use exact normalized text matching when possible and section-range fallback otherwise.",
+            "Verify each excerpt and its context in the original PDF before scientific or clinical use.",
+        ],
+    }
+
+
 @app.get("/api/v1/research/compare")
 def compare_research_documents(
     document_ids: str = Query(..., min_length=1, max_length=329),
