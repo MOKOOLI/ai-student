@@ -36,6 +36,12 @@ type AskEvidence = {
 type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; review?: { due: boolean; due_at: string | null; interval_days: number; repetitions: number; last_rating: number | null; }; };
 type QuizQuestion = { quiz_id: string; card_id: string; question: string; options: string[]; source_label: string; timestamp_seconds: number; evidence: string; };
 type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
+type StudyPlan = {
+  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
+  scheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  unscheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
+};
 
 type JobStatus = {
   job_id: string;
@@ -86,6 +92,7 @@ export default function Home() {
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
   const [quizSelections, setQuizSelections] = useState<Record<string, number>>({});
   const [quizResults, setQuizResults] = useState<Record<string, QuizResult>>({});
+  const [studyPlan, setStudyPlan] = useState<StudyPlan | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -112,6 +119,7 @@ export default function Home() {
     setQuizQuestions([]);
     setQuizSelections({});
     setQuizResults({});
+    setStudyPlan(null);
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
@@ -283,6 +291,23 @@ export default function Home() {
     setRevealedCards((current) => current.includes(cardId)
       ? current.filter((id) => id !== cardId)
       : [...current, cardId]);
+  }
+
+  async function generateStudyPlan() {
+    if (!job) return;
+    setBusy("study-plan");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/study-plan?days=7&minutes_per_day=30`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setStudyPlan(data);
+      setNotice("Your 7-day learning plan has been adapted to due reviews and actual quiz mistakes.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the study plan.");
+    } finally {
+      setBusy("");
+    }
   }
 
   async function generateQuiz() {
@@ -539,6 +564,28 @@ export default function Home() {
               </section>;
             })}
             <p>Distractors are other terms extracted from the same lecture. This is a practice aid, not a validated examination.</p>
+          </div>}
+          <div className="study-guide-actions">
+            <div><b>Adaptive 7-day study plan</b><p>Prioritizes due flashcards, then missed quiz questions, then new material. Uses a 30-minute daily budget.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyPlan}>{busy === "study-plan" ? "Planning…" : "Build my study plan"}</button>
+          </div>
+          {studyPlan && <div className="study-guide-output plan-output">
+            <div className="study-guide-toolbar"><span>YOUR NEXT 7 DAYS · LOCAL ONLY</span><span>30 MINUTES / DAY</span></div>
+            <div className="plan-metrics">
+              <div><strong>{studyPlan.progress.due_flashcards}</strong><small>Due reviews</small></div>
+              <div><strong>{studyPlan.progress.missed_quiz_questions}</strong><small>Missed questions</small></div>
+              <div><strong>{studyPlan.progress.new_flashcards}</strong><small>New cards</small></div>
+            </div>
+            <div className="plan-days">{studyPlan.days.map((day) => <section className="plan-day" key={day.date}>
+              <div className="plan-day-head"><b>DAY {day.day_number}</b><span>{new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span><small>{day.estimated_minutes}/{day.capacity_minutes} min</small></div>
+              {day.tasks.length ? day.tasks.map((task, index) => <div className="plan-task" key={`${day.date}-${task.kind}-${index}`}>
+                <span className="plan-task-dot" />
+                <span>{task.title}<small>{task.item_count} items</small></span>
+                <b>{task.estimated_minutes}m</b>
+              </div>) : <p className="plan-rest">No tasks scheduled. Use this as a catch-up or rest day.</p>}
+            </section>)}</div>
+            {(studyPlan.unscheduled.due_flashcards + studyPlan.unscheduled.quiz_retries + studyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks exceed this week's available study time. They remain unscheduled rather than being squeezed into an overloaded day.</p>}
+            <p>This is a transparent heuristic plan, not a validated mastery prediction. It adapts only to saved review ratings and quiz attempts.</p>
           </div>}
           {studyGuide && <div className="study-guide-output">
             <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
