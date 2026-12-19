@@ -43,6 +43,10 @@ type KnowledgeEdge = { id: string; source: string; target: string; relation: str
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
+type ResearchDocument = { document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
+type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
+type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; cloud_processing: boolean };
+
 type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
 
 type StudyPlan = {
@@ -107,7 +111,7 @@ export default function Home() {
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
   const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
-  const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
+  const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);\n  const [researchFile, setResearchFile] = useState<File | null>(null);\n  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);\n  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);\n  const [researchQuery, setResearchQuery] = useState("");\n  const [researchSearch, setResearchSearch] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -146,6 +150,67 @@ export default function Home() {
     setError("");
     setNotice(next ? "Ready to process locally. Nothing is sent to a cloud service." : "Your files stay on this computer's local AI engine.");
   }
+
+  async function loadResearchLibrary() {
+    setBusy("research-list");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/documents`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchDocuments(Array.isArray(data.documents) ? data.documents : []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the research library.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function uploadResearchDocument() {
+    if (!researchFile) return;
+    setBusy("research-upload");
+    setError("");
+    try {
+      const body = new FormData();
+      body.append("file", researchFile);
+      const response = await fetch(`${API}/api/v1/research/documents`, { method: "POST", body });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as ResearchDocument;
+      setResearchFile(null);
+      setNotice(`Indexed ${data.filename}: ${data.searchable_pages}/${data.page_count} pages contain extractable text.`);
+      const listResponse = await fetch(`${API}/api/v1/research/documents`);
+      if (listResponse.ok) {
+        const list = await listResponse.json();
+        setResearchDocuments(Array.isArray(list.documents) ? list.documents : []);
+      }
+      await openResearchDocument(data.document_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not index this PDF.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function openResearchDocument(documentId: string) {
+    setBusy("research-open");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/documents/${documentId}`);
+      if (!response.ok) throw new Error(await readError(response));
+      setSelectedResearch(await response.json());
+      setResearchQuery("");
+      setResearchSearch(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open this research document.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const researchMatches = selectedResearch?.pages.flatMap((page) => {
+    if (!researchQuery.trim() || !page.text.toLocaleLowerCase().includes(researchQuery.trim().toLocaleLowerCase())) return [];
+    return [{ ...page, excerpt: page.text }];
+  }) || [];
 
   async function upload() {
     if (!file) return;
@@ -528,6 +593,38 @@ export default function Home() {
             <p>AI Student is designed local-first. Your lecture is processed by the AI engine running on your own computer. No cloud upload is used.</p>
             <div className="privacy-foot"><span className="check">✓</span> Cloud processing disabled</div>
           </div>
+        </div>
+      </section>
+
+      <section className="workspace research-section" id="research-library">
+        <div className="section-heading"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h2>Build your paper library</h2></div><span className="step-label">PDF · LOCAL INDEX</span></div>
+        <div className="panel research-panel">
+          <div className="timeline-head"><div><h3>Research Library</h3><p>Upload scientific PDFs, preserve page provenance, and search extracted text.</p></div><button type="button" disabled={!!busy} onClick={loadResearchLibrary}>{busy === "research-list" ? "Loading…" : "Refresh library"}</button></div>
+          <div className="research-upload-row">
+            <label className="research-file-picker"><span>＋</span><input type="file" accept=".pdf,application/pdf" onChange={(event) => setResearchFile(event.target.files?.[0] || null)} /><b>{researchFile ? researchFile.name : "Choose a research PDF"}</b><small>{researchFile ? `${(researchFile.size / (1024 * 1024)).toFixed(1)} MB selected` : "PDF only · maximum 50 MB by default"}</small></label>
+            <button type="button" className="primary-button" disabled={!researchFile || !!busy} onClick={uploadResearchDocument}>{busy === "research-upload" ? "Indexing…" : "Upload & index PDF"} ↗</button>
+          </div>
+          <div className="research-library-list">
+            <div className="research-list-heading"><b>LOCAL DOCUMENTS</b><span>{researchDocuments.length} indexed</span></div>
+            {researchDocuments.length ? researchDocuments.map((document) => <button type="button" className={selectedResearch?.metadata.document_id === document.document_id ? "research-document selected" : "research-document"} key={document.document_id} onClick={() => openResearchDocument(document.document_id)} disabled={!!busy}>
+              <span className="research-pdf-icon">PDF</span><span className="research-document-name"><b>{document.filename}</b><small>{document.page_count} pages · {document.searchable_pages} searchable · {document.scanned_or_empty_pages} no-text</small></span><span className="research-document-arrow">↗</span>
+            </button>) : <p className="search-empty">No PDFs indexed yet. Upload a paper to start your local research library.</p>}
+          </div>
+          {selectedResearch && <section className="research-reader">
+            <div className="timeline-head"><div><h3>{selectedResearch.metadata.filename}</h3><p>{selectedResearch.metadata.page_count} pages · SHA-256: {selectedResearch.metadata.sha256.slice(0, 16)}…</p></div><span className="step-label">PAGE-LEVEL EVIDENCE</span></div>
+            <form className="lecture-search" onSubmit={(event) => { event.preventDefault(); setResearchSearch(true); }}>
+              <input aria-label="Search within this PDF" value={researchQuery} onChange={(event) => { setResearchQuery(event.target.value); setResearchSearch(false); }} placeholder="Find a term in this paper…" maxLength={200} />
+              <button type="submit" disabled={!researchQuery.trim()}>Search PDF</button>
+            </form>
+            {researchSearch && <p className="search-summary">{researchMatches.length} page{researchMatches.length === 1 ? "" : "s"} contain this exact text.</p>}
+            <div className="research-page-list">{(researchSearch ? researchMatches : selectedResearch.pages).map((page) => <article className="research-page" key={page.page_number}>
+              <div><b>PAGE {page.page_number}</b><span>{page.extraction_status === "text_extracted" ? `${page.character_count.toLocaleString()} characters` : "No extractable text"}</span></div>
+              {page.text ? <p>{page.text}</p> : <p className="research-no-text">No text was extracted from this page. It may be scanned or image-only; OCR is not yet enabled.</p>}
+              {page.text_truncated && <small className="research-truncated">Text was truncated by the configured extraction limit.</small>}
+            </article>)}</div>
+            <ul className="kg-limitations">{selectedResearch.metadata.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </section>}
+          <p className="search-footnote">Files are stored by the local AI engine. Extraction is text-only; OCR, semantic search, DOI metadata and automatic citation formatting are not yet included.</p>
         </div>
       </section>
 
