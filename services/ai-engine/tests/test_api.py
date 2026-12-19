@@ -1329,6 +1329,33 @@ def test_research_evidence_matrix_extracts_keyword_evidence_with_provenance(clie
     assert any("not validated study annotations" in item for item in body["limitations"])
 
 
+def test_research_evidence_matrix_uses_exact_page_match_when_available(client):
+    document_id = "e" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=True)
+    evidence = "The primary endpoint was overall response rate."
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"filename": "page-evidence.pdf", "page_count": 4},
+        "sections": [{
+            "heading": "Results", "heading_as_found": "RESULTS",
+            "page_start": 2, "page_end": 4,
+            "text": f"An unrelated sentence. {evidence}",
+        }],
+        "pages": [
+            {"page_number": 2, "text": "An unrelated sentence."},
+            {"page_number": 3, "text": f"Results\n{evidence}"},
+            {"page_number": 4, "text": "A later discussion."},
+        ],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/evidence-matrix/{document_id}")
+    body = response.json()
+    item = body["matrix"]["outcomes"][0]
+    assert response.status_code == 200
+    assert item["page_start"] == item["page_end"] == 3
+    assert item["page_match_method"] == "exact_normalized_text_match"
+    assert any("exact normalized text match" in value for value in body["limitations"])
+
+
 def test_research_evidence_matrix_validates_document_and_reports_empty_fields(client):
     assert client.get(f"/api/v1/research/evidence-matrix/{'f' * 32}").status_code == 404
     assert client.get("/api/v1/research/evidence-matrix/not-valid").status_code == 400
