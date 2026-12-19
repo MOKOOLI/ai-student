@@ -1079,6 +1079,123 @@ def submit_quiz_attempt(job_id: str, payload: QuizAttemptRequest) -> dict[str, A
     }
 
 
+@app.get("/api/v1/videos/{job_id}/study-plan")
+def get_adaptive_study_plan(
+    job_id: str,
+    days: int = Query(7, ge=1, le=30),
+    minutes_per_day: int = Query(30, ge=10, le=240),
+) -> dict[str, Any]:
+    """Build a transparent local study plan from due reviews and actual quiz mistakes."""
+    validate_job_id(job_id)
+    cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+    job_dir = JOB_DIR / job_id
+    review_path = job_dir / "flashcard_reviews.json"
+    attempts_path = job_dir / "quiz_attempts.json"
+
+    try:
+        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+        attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+        if not isinstance(reviews, dict) or not isinstance(attempts, list):
+            raise ValueError("Saved learning progress has an invalid shape.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved learning progress is invalid.") from exc
+
+    now = datetime.now(timezone.utc)
+    due_cards: list[dict[str, Any]] = []
+    new_cards: list[dict[str, Any]] = []
+    for card in cards:
+        state = reviews.get(card["card_id"], {})
+        if not isinstance(state, dict) or not state.get("due_at"):
+            due_cards.append(card)
+            new_cards.append(card)
+            continue
+        try:
+            due_at = datetime.fromisoformat(str(state["due_at"]).replace("Z", "+00:00"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="A saved flashcard due date is invalid.") from exc
+        if due_at <= now:
+            due_cards.append(card)
+
+    reviewed_ids = set(reviews.keys())
+    new_cards = [card for card in cards if card["card_id"] not in reviewed_ids]
+    failed_quiz_ids = list(dict.fromkeys(
+        str(item.get("quiz_id"))
+        for item in attempts
+        if isinstance(item, dict) and item.get("is_correct") is False and item.get("quiz_id")
+    ))
+    card_by_id = {card["card_id"]: card for card in cards}
+    due_cards.sort(key=lambda card: (0 if card["card_id"] in reviewed_ids else 1, card["timestamp_seconds"]))
+    new_cards.sort(key=lambda card: card["timestamp_seconds"])
+
+    daily = []
+    for offset in range(days):
+        day = now + timedelta(days=offset)
+        daily.append({
+            "date": day.date().isoformat(),
+            "day_number": offset + 1,
+            "capacity_minutes": minutes_per_day,
+            "estimated_minutes": 0,
+            "tasks": [],
+        })
+
+    def schedule(kind: str, title: str, items: list[Any], minutes_each: int) -> None:
+        cursor = 0
+        for day in daily:
+            remaining = minutes_per_day - day["estimated_minutes"]
+            count = min(len(items) - cursor, remaining // minutes_each)
+            if count <= 0:
+                continue
+            selected = items[cursor:cursor + count]
+            day["tasks"].append({
+                "kind": kind,
+                "title": title,
+                "item_count": count,
+                "estimated_minutes": count * minutes_each,
+                "source_ids": [
+                    item["card_id"] if isinstance(item, dict) else item
+                    for item in selected
+                ],
+            })
+            day["estimated_minutes"] += count * minutes_each
+            cursor += count
+            if cursor >= len(items):
+                break
+
+    schedule("review_due", "Review due flashcards", due_cards, 2)
+    schedule("retry_mistakes", "Retry missed quiz questions", failed_quiz_ids, 4)
+    schedule("learn_new", "Learn new flashcards", new_cards, 2)
+
+    scheduled_due = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "review_due")
+    scheduled_retries = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "retry_mistakes")
+    scheduled_new = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "learn_new")
+    return {
+        "job_id": job_id,
+        "status": "generated",
+        "horizon_days": days,
+        "minutes_per_day": minutes_per_day,
+        "progress": {
+            "total_flashcards": len(cards),
+            "due_flashcards": len(due_cards),
+            "new_flashcards": len(new_cards),
+            "missed_quiz_questions": len(failed_quiz_ids),
+        },
+        "scheduled": {
+            "due_flashcards": scheduled_due,
+            "quiz_retries": scheduled_retries,
+            "new_flashcards": scheduled_new,
+        },
+        "unscheduled": {
+            "due_flashcards": len(due_cards) - scheduled_due,
+            "quiz_retries": len(failed_quiz_ids) - scheduled_retries,
+            "new_flashcards": len(new_cards) - scheduled_new,
+        },
+        "days": daily,
+        "planning_method": "due_reviews_then_missed_quizzes_then_new_cards",
+        "cloud_processing": False,
+        "limitation": "This transparent heuristic plan uses saved flashcard reviews and quiz attempts. It is not a validated mastery model and does not infer learning from passive video views.",
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/flashcards/review")
 def get_flashcard_review_queue(job_id: str) -> dict[str, Any]:
     """Return source-grounded cards with locally persisted spaced-repetition state."""
