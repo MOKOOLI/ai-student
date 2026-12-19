@@ -235,11 +235,13 @@ export default function Home() {
     setFlashcards([]);
     setRevealedCards([]);
     try {
-      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/flashcards?limit=40`);
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/flashcards/review`);
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
-      setFlashcards(Array.isArray(data.cards) ? data.cards : []);
-      setNotice(data.card_count ? `${data.card_count} source-linked flashcards created locally.` : "Not enough processed text to create flashcards yet.");
+      const cards = Array.isArray(data.all_cards) ? data.all_cards.slice(0, 40) : [];
+      setFlashcards(cards);
+      setReviewStates(Object.fromEntries(cards.map((card: Flashcard) => [card.card_id, card.review])));
+      setNotice(data.card_count ? `${data.card_count} source-linked flashcards · ${data.due_count} due for review.` : "Not enough processed text to create flashcards yet.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not generate flashcards.");
     } finally {
