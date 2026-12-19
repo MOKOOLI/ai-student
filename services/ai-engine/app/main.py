@@ -337,9 +337,12 @@ def compare_research_documents(
     ids = list(dict.fromkeys(item.strip().lower() for item in document_ids.split(",") if item.strip()))
     if len(ids) < 2 or len(ids) > 10:
         raise HTTPException(status_code=422, detail="Select between 2 and 10 distinct research documents.")
-    documents: list[dict[str, Any]] = []
+    # Validate every supplied identifier before checking storage, so malformed IDs
+    # consistently return 400 even when an earlier valid-looking ID is absent.
     for document_id in ids:
         validate_document_id(document_id)
+    documents: list[dict[str, Any]] = []
+    for document_id in ids:
         path = RESEARCH_DIR / document_id / "document.json"
         if not path.is_file():
             raise HTTPException(status_code=404, detail=f"Research document {document_id} was not found.")
