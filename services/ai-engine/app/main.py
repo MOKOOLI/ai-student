@@ -1106,8 +1106,6 @@ def get_adaptive_study_plan(
     for card in cards:
         state = reviews.get(card["card_id"], {})
         if not isinstance(state, dict) or not state.get("due_at"):
-            due_cards.append(card)
-            new_cards.append(card)
             continue
         try:
             due_at = datetime.fromisoformat(str(state["due_at"]).replace("Z", "+00:00"))
@@ -1123,7 +1121,6 @@ def get_adaptive_study_plan(
         for item in attempts
         if isinstance(item, dict) and item.get("is_correct") is False and item.get("quiz_id")
     ))
-    card_by_id = {card["card_id"]: card for card in cards}
     due_cards.sort(key=lambda card: (0 if card["card_id"] in reviewed_ids else 1, card["timestamp_seconds"]))
     new_cards.sort(key=lambda card: card["timestamp_seconds"])
 
