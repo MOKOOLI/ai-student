@@ -111,7 +111,8 @@ export default function Home() {
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
   const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
-  const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);\n  const [researchFile, setResearchFile] = useState<File | null>(null);\n  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);\n  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);\n  const [researchQuery, setResearchQuery] = useState("");\n  const [researchSearch, setResearchSearch] = useState(false);
+  const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
+  const [researchFile, setResearchFile] = useState<File | null>(null);\n  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);\n  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);\n  const [researchQuery, setResearchQuery] = useState("");\n  const [researchSearch, setResearchSearch] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
