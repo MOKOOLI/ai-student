@@ -1093,7 +1093,7 @@ def build_lecture_knowledge_graph(
     edge_map: dict[tuple[str, str], dict[str, Any]] = {}
     for segment in evidence_segments:
         lowered = segment["text"].casefold()
-        present = [key for key in selected if re.search(r"(?<!\\w)" + re.escape(key) + r"(?!\\w)", lowered)]
+        present = [key for key in selected if re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", lowered)]
         present = sorted(set(present))
         for left_index, left in enumerate(present):
             for right in present[left_index + 1:]:
