@@ -1295,6 +1295,57 @@ def test_research_section_detection_does_not_infer_missing_sections():
 
 
 
+def test_research_evidence_matrix_extracts_keyword_evidence_with_provenance(client):
+    document_id = "a" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"filename": "evidence-paper.pdf", "page_count": 9},
+        "sections": [
+            {
+                "heading": "Methods", "heading_as_found": "METHODS",
+                "page_start": 3, "page_end": 4,
+                "text": "This was a prospective cohort study. Patients received CAR T-cell infusion. The control group received standard of care.",
+            },
+            {
+                "heading": "Results", "heading_as_found": "RESULTS",
+                "page_start": 5, "page_end": 5,
+                "text": "The primary endpoint was overall response rate. Overall survival increased with a hazard ratio of 0.72.",
+            },
+        ],
+        "pages": [],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/evidence-matrix/{document_id}")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["filename"] == "evidence-paper.pdf"
+    assert body["cloud_processing"] is False
+    assert body["matrix"]["study_design"][0]["page_start"] == 3
+    assert "prospective cohort" in body["matrix"]["study_design"][0]["text"]
+    assert body["matrix"]["population"][0]["section"] == "Methods"
+    assert "CAR T-cell infusion" in body["matrix"]["intervention"][0]["text"]
+    assert body["matrix"]["comparator"][0]["page_end"] == 4
+    assert body["matrix"]["outcomes"][0]["page_start"] == 5
+    assert "does not validated" not in " ".join(body["limitations"])
+
+
+def test_research_evidence_matrix_validates_document_and_reports_empty_fields(client):
+    assert client.get(f"/api/v1/research/evidence-matrix/{'z' * 32}").status_code == 404
+    assert client.get("/api/v1/research/evidence-matrix/not-valid").status_code == 400
+    document_id = "b" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"filename": "plain.pdf"},
+        "sections": [{"heading": "Abstract", "page_start": 1, "page_end": 1, "text": "A general statement with no recognized evidence labels."}],
+        "pages": [],
+    }), encoding="utf-8")
+    body = client.get(f"/api/v1/research/evidence-matrix/{document_id}").json()
+    assert body["matrix"] == {}
+    assert body["evidence_count"] == 0
+    assert any("absent field" in item for item in body["limitations"])
+
+
 def test_research_compare_aligns_sections_without_claiming_synthesis(client):
     ids = ["c" * 32, "d" * 32]
     papers = [
