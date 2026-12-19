@@ -1293,3 +1293,39 @@ def test_research_section_detection_does_not_infer_missing_sections():
     ])
     assert sections == []
 
+
+
+def test_research_compare_aligns_sections_without_claiming_synthesis(client):
+    ids = ["c" * 32, "d" * 32]
+    papers = [
+        {"filename": "paper-a.pdf", "sections": [
+            {"heading": "Methods", "heading_as_found": "METHODS", "page_start": 2, "page_end": 3, "text": "Flow cytometry was used."},
+            {"heading": "Results", "heading_as_found": "RESULTS", "page_start": 4, "page_end": 4, "text": "Viability increased."},
+        ]},
+        {"filename": "paper-b.pdf", "sections": [
+            {"heading": "Methods", "heading_as_found": "Materials and Methods", "page_start": 5, "page_end": 6, "text": "Cells were assessed by flow cytometry."},
+        ]},
+    ]
+    for document_id, paper in zip(ids, papers):
+        directory = main.RESEARCH_DIR / document_id
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "document.json").write_text(json.dumps({
+            "metadata": {"filename": paper["filename"], "page_count": 8},
+            "sections": paper["sections"],
+            "pages": [],
+        }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/compare?document_ids={','.join(ids)}")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["document_count"] == 2
+    assert body["documents"][0]["sections"]["Methods"][0]["page_start"] == 2
+    assert "Results" not in body["documents"][1]["sections"]
+    assert "does not judge study quality" in body["limitations"][0]
+    assert body["cloud_processing"] is False
+
+
+def test_research_compare_requires_two_to_ten_valid_documents(client):
+    assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32}").status_code == 422
+    assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32},not-valid").status_code == 400
+    assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32},{'f' * 32}").status_code == 404
+
