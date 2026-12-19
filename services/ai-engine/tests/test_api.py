@@ -910,8 +910,10 @@ def test_adaptive_study_plan_prioritizes_due_reviews_and_quiz_mistakes(client):
     cards = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"]
     assert len(cards) >= 2
     future = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat().replace("+00:00", "Z")
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
     (job_dir / "flashcard_reviews.json").write_text(json.dumps({
         cards[0]["card_id"]: {"due_at": future, "repetitions": 1},
+        cards[1]["card_id"]: {"due_at": past, "repetitions": 2},
     }), encoding="utf-8")
     (job_dir / "quiz_attempts.json").write_text(json.dumps([
         {"quiz_id": "quiz-missed-1", "is_correct": False},
@@ -925,8 +927,9 @@ def test_adaptive_study_plan_prioritizes_due_reviews_and_quiz_mistakes(client):
     assert body["cloud_processing"] is False
     assert body["progress"]["total_flashcards"] == len(cards)
     assert body["progress"]["missed_quiz_questions"] == 1
-    assert body["scheduled"]["due_flashcards"] >= 1
+    assert body["scheduled"]["due_flashcards"] == 1
     assert body["scheduled"]["quiz_retries"] == 1
+    assert body["scheduled"]["new_flashcards"] >= 1
     assert len(body["days"]) == 3
     assert all(day["estimated_minutes"] <= 10 for day in body["days"])
     first_kinds = [task["kind"] for task in body["days"][0]["tasks"]]
