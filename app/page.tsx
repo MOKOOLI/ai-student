@@ -44,6 +44,7 @@ type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_
 
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
 type ResearchSection = { section_id: string; heading: string; heading_as_found: string; page_start: number; page_end: number; text: string; character_count: number; detection_method: string };
+type ResearchComparisonDocument = { document_id: string; filename: string; page_count: number; sections_detected: number; sections: Record<string, Array<{text:string;page_start:number;page_end:number;heading_as_found:string}>> };
 type ResearchDocument = { recognized_sections?: number; document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
 type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
 type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
@@ -121,6 +122,8 @@ export default function Home() {
   const [researchLibraryQuery, setResearchLibraryQuery] = useState("");
   const [researchLibraryResults, setResearchLibraryResults] = useState<Array<{document_id:string;filename:string;page_number:number;excerpt:string;match_count_on_page:number;evidence_location:string}>>([]);
   const [researchLibrarySearched, setResearchLibrarySearched] = useState(false);
+  const [researchCompareIds, setResearchCompareIds] = useState<string[]>([]);
+  const [researchComparison, setResearchComparison] = useState<ResearchComparisonDocument[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -213,6 +216,30 @@ export default function Home() {
       await openResearchDocument(data.document_id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not index this PDF.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function toggleResearchCompare(documentId: string, checked: boolean) {
+    setResearchCompareIds((current) => checked
+      ? current.length < 10 ? [...current, documentId] : current
+      : current.filter((id) => id !== documentId));
+    setResearchComparison([]);
+  }
+
+  async function compareResearchPapers() {
+    if (researchCompareIds.length < 2) return;
+    setBusy("research-compare");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/compare?document_ids=${encodeURIComponent(researchCompareIds.join(","))}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchComparison(Array.isArray(data.documents) ? data.documents : []);
+      setNotice("Paper sections aligned. Review each excerpt and page in its original PDF; no scientific synthesis was generated.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not compare the selected papers.");
     } finally {
       setBusy("");
     }
@@ -643,9 +670,24 @@ export default function Home() {
           </div>}
           <div className="research-library-list">
             <div className="research-list-heading"><b>LOCAL DOCUMENTS</b><span>{researchDocuments.length} indexed</span></div>
-            {researchDocuments.length ? researchDocuments.map((document) => <button type="button" className={selectedResearch?.metadata.document_id === document.document_id ? "research-document selected" : "research-document"} key={document.document_id} onClick={() => openResearchDocument(document.document_id)} disabled={!!busy}>
-              <span className="research-pdf-icon">PDF</span><span className="research-document-name"><b>{document.filename}</b><small>{document.page_count} pages · {document.searchable_pages} searchable · {document.scanned_or_empty_pages} no-text</small></span><span className="research-document-arrow">↗</span>
-            </button>) : <p className="search-empty">No PDFs indexed yet. Upload a paper to start your local research library.</p>}
+            {researchDocuments.length > 0 && <div className="research-compare-toolbar">
+              <span>{researchCompareIds.length}/10 papers selected (choose at least 2)</span>
+              <button type="button" disabled={researchCompareIds.length < 2 || !!busy} onClick={compareResearchPapers}>{busy === "research-compare" ? "Comparing…" : "Compare sections"}</button>
+            </div>}
+            {researchDocuments.length ? researchDocuments.map((document) => <div className="research-document-row" key={document.document_id}>
+              <label className="research-compare-check"><input type="checkbox" checked={researchCompareIds.includes(document.document_id)} onChange={(event) => toggleResearchCompare(document.document_id, event.target.checked)} disabled={!!busy || (!researchCompareIds.includes(document.document_id) && researchCompareIds.length >= 10)} /><span>Compare</span></label>
+              <button type="button" className={selectedResearch?.metadata.document_id === document.document_id ? "research-document selected" : "research-document"} onClick={() => openResearchDocument(document.document_id)} disabled={!!busy}>
+                <span className="research-pdf-icon">PDF</span><span className="research-document-name"><b>{document.filename}</b><small>{document.page_count} pages · {document.searchable_pages} searchable · {document.scanned_or_empty_pages} no-text</small></span><span className="research-document-arrow">↗</span>
+              </button>
+            </div>) : <p className="search-empty">No PDFs indexed yet. Upload a paper to start your local research library.</p>}
+            {researchComparison.length > 0 && <div className="research-comparison">
+              <div className="research-list-heading"><b>SECTION-BY-SECTION ALIGNMENT</b><span>{researchComparison.length} papers</span></div>
+              {researchComparison.map((paper) => <article className="research-comparison-paper" key={paper.document_id}>
+                <h4>{paper.filename}</h4>
+                {Object.entries(paper.sections).length ? Object.entries(paper.sections).map(([heading, excerpts]) => <section key={heading}><b>{heading}</b>{excerpts.map((excerpt, index) => <p key={index}>{excerpt.text || "No text captured."}<small>Pages {excerpt.page_start}{excerpt.page_end !== excerpt.page_start ? `–${excerpt.page_end}` : ""}</small></p>)}</section>) : <p>No supported section headings were detected.</p>}
+              </article>)}
+              <p className="search-footnote">This aligns detected section text only. It does not evaluate study quality, resolve conflicting findings, or establish scientific consensus.</p>
+            </div>}
           </div>
           {selectedResearch && <section className="research-reader">
             <div className="timeline-head"><div><h3>{selectedResearch.metadata.filename}</h3><p>{selectedResearch.metadata.page_count} pages · SHA-256: {selectedResearch.metadata.sha256.slice(0, 16)}…</p></div><span className="step-label">PAGE-LEVEL EVIDENCE</span></div>
