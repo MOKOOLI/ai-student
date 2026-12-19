@@ -183,3 +183,25 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .tutor-evidence button{display:grid;gap:5px;text-align:left;border:1px solid #e2ece7;border-radius:8px;background:#fff;padding:10px;color:#49645b}
 .tutor-evidence button span{font-size:9px;font-weight:800;color:#588273}
 .tutor-evidence button small{font-size:10px;line-height:1.55;color:#70857d}
+
+
+.knowledge-graph-workspace{margin-top:18px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fbfdfc}
+.knowledge-graph-workspace .timeline-head{align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.knowledge-graph-workspace .timeline-head button{border:1px solid #cfe1d9;border-radius:8px;background:#eaf4ef;color:#376b58;padding:9px 12px;font-size:10px;font-weight:800;cursor:pointer}
+.kg-metrics{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.kg-metrics span{padding:8px 11px;border:1px solid #e1ebe6;border-radius:8px;background:#fff;color:#71857c;font-size:10px}
+.kg-metrics b{color:#376b58;font-size:14px;margin-right:4px}
+.kg-node-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:7px}
+.kg-node{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:10px;border:1px solid #e1ebe6;border-radius:8px;background:#fff}
+.kg-node div{display:grid;gap:4px;min-width:0}
+.kg-node b{color:#385c4e;font-size:11px;overflow-wrap:anywhere}
+.kg-node small,.kg-edge-list small{color:#879990;font-size:9px;line-height:1.45}
+.kg-node button{flex-shrink:0;border:0;background:#f0f6f3;color:#4c806b;border-radius:6px;padding:6px;font-size:9px;cursor:pointer}
+.kg-edge-list{display:grid;gap:6px;margin-top:16px}
+.kg-edge-list>b{font-size:9px;letter-spacing:.1em;color:#779084}
+.kg-edge-list button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;border:1px solid #e5ede9;border-radius:8px;background:#fff;padding:9px 11px;cursor:pointer}
+.kg-edge-list button span{font-size:10px;color:#496b5d;overflow-wrap:anywhere}
+.kg-edge-list button i{font-style:normal;color:#83a997;padding:0 4px}
+.kg-edge-list button small{flex-shrink:0}
+.kg-limitations{margin:12px 0 0;padding-left:17px;color:#82948c;font-size:9px;line-height:1.6}
+@media(max-width:600px){.kg-edge-list button{align-items:flex-start;flex-direction:column;gap:4px}.knowledge-graph-workspace{padding:12px}}
