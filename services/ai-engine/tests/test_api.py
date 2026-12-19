@@ -1330,7 +1330,7 @@ def test_research_evidence_matrix_extracts_keyword_evidence_with_provenance(clie
 
 
 def test_research_evidence_matrix_validates_document_and_reports_empty_fields(client):
-    assert client.get(f"/api/v1/research/evidence-matrix/{'z' * 32}").status_code == 404
+    assert client.get(f"/api/v1/research/evidence-matrix/{'f' * 32}").status_code == 404
     assert client.get("/api/v1/research/evidence-matrix/not-valid").status_code == 400
     document_id = "b" * 32
     directory = main.RESEARCH_DIR / document_id
