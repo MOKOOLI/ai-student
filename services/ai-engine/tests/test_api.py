@@ -1241,3 +1241,32 @@ def test_research_document_listing_and_invalid_ids(client):
     assert client.get("/api/v1/research/documents").json()["count"] == 0
     assert client.get("/api/v1/research/documents/not-valid").status_code == 400
     assert client.get(f"/api/v1/research/documents/{'a' * 32}").status_code == 404
+
+
+def test_research_library_search_returns_page_provenance(client):
+    research_dir = main.RESEARCH_DIR
+    document_id = "b" * 32
+    document_dir = research_dir / document_id
+    document_dir.mkdir(parents=True, exist_ok=True)
+    (document_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-therapy.pdf"},
+        "pages": [
+            {"page_number": 1, "text": "CAR T-cell therapy showed durable response.", "character_count": 43},
+            {"page_number": 2, "text": "Methods included flow cytometry and viability analysis.", "character_count": 54},
+        ],
+    }), encoding="utf-8")
+    response = client.get("/api/v1/research/search?q=CAR%20T-cell")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["count"] == 1
+    assert body["results"][0]["filename"] == "cell-therapy.pdf"
+    assert body["results"][0]["page_number"] == 1
+    assert body["results"][0]["evidence_location"] == "page 1"
+    assert body["cloud_processing"] is False
+
+
+def test_research_library_search_validates_query_and_result_limit(client):
+    assert client.get("/api/v1/research/search?q=x").status_code == 422
+    assert client.get("/api/v1/research/search?q=cell&max_results=101").status_code == 422
+    assert client.get("/api/v1/research/search?q=missing").json()["count"] == 0
+
