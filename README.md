@@ -31,6 +31,7 @@
 
 Python FastAPI service in `services/ai-engine`:
 - Local video ingestion and FFmpeg audio extraction
+- Local research PDF ingestion with page-numbered text extraction, SHA-256 integrity metadata, and explicit scanned-page detection (no cloud OCR)
 - Optional local Whisper transcription
 - Key-frame extraction
 - Optional Tesseract OCR
@@ -53,8 +54,17 @@ Next.js App Router frontend:
 - Adaptive 7-day study plan using actual review and quiz history
 - Multi-turn Personal Tutor chat with timestamped supporting excerpts and locally persisted session history
 - Interactive lecture Knowledge Graph with clickable concept evidence and explicit non-causal relationship semantics
+- Local Research Assistant foundation: upload/list/read PDF documents via `/api/v1/research/documents`, with page-level provenance and explicit extraction limitations
 - Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
+
+## Research PDF API
+
+- `POST /api/v1/research/documents` — upload a PDF for local text extraction.
+- `GET /api/v1/research/documents` — list indexed PDFs and metadata.
+- `GET /api/v1/research/documents/{document_id}` — retrieve page-numbered extracted text.
+- Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
+- Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
 
 ## Run locally
 
