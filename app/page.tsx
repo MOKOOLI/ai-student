@@ -34,6 +34,8 @@ type AskEvidence = {
 };
 
 type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; review?: { due: boolean; due_at: string | null; interval_days: number; repetitions: number; last_rating: number | null; }; };
+type QuizQuestion = { quiz_id: string; card_id: string; question: string; options: string[]; source_label: string; timestamp_seconds: number; evidence: string; };
+type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
 
 type JobStatus = {
   job_id: string;
@@ -81,6 +83,9 @@ export default function Home() {
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
   const [revealedCards, setRevealedCards] = useState<string[]>([]);
   const [reviewStates, setReviewStates] = useState<Record<string, Flashcard["review"]>>({});
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
+  const [quizSelections, setQuizSelections] = useState<Record<string, number>>({});
+  const [quizResults, setQuizResults] = useState<Record<string, QuizResult>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -104,6 +109,9 @@ export default function Home() {
     setFlashcards([]);
     setRevealedCards([]);
     setReviewStates({});
+    setQuizQuestions([]);
+    setQuizSelections({});
+    setQuizResults({});
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
@@ -275,6 +283,49 @@ export default function Home() {
     setRevealedCards((current) => current.includes(cardId)
       ? current.filter((id) => id !== cardId)
       : [...current, cardId]);
+  }
+
+  async function generateQuiz() {
+    if (!job) return;
+    setBusy("quiz");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/quiz?limit=20`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      const questions = Array.isArray(data.questions) ? data.questions : [];
+      setQuizQuestions(questions);
+      setQuizSelections({});
+      setQuizResults({});
+      setNotice(questions.length
+        ? `${questions.length} source-grounded quiz questions created locally.`
+        : "Not enough distinct extracted terms to build a quiz. Add more transcript or slide text.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate the lecture quiz.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function submitQuizAnswer(question: QuizQuestion) {
+    if (!job || quizSelections[question.quiz_id] === undefined) return;
+    setBusy(`quiz-${question.quiz_id}`);
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/quiz/attempts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quiz_id: question.quiz_id, selected_option_index: quizSelections[question.quiz_id] }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setQuizResults((current) => ({ ...current, [question.quiz_id]: data }));
+      setNotice(data.is_correct ? "Correct. Your answer is supported by the lecture evidence." : "Answer checked. Review the correct term and its source evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not check the quiz answer.");
+    } finally {
+      setBusy("");
+    }
   }
 
   async function askLecture(event: FormEvent<HTMLFormElement>) {
@@ -459,6 +510,35 @@ export default function Home() {
               </div>;
             })}</div>
             <p>Cards are mechanically extracted, not AI-validated. Check the source moment before relying on each answer.</p>
+          </div>}
+          <div className="study-guide-actions">
+            <div><b>Lecture quiz</b><p>Create multiple-choice questions using other extracted lecture terms as distractors. Answers are checked locally against source evidence.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateQuiz}>{busy === "quiz" ? "Building quiz…" : "Create quiz"}</button>
+          </div>
+          {quizQuestions.length > 0 && <div className="study-guide-output quiz-output">
+            <div className="study-guide-toolbar"><span>{quizQuestions.length} QUESTIONS · LOCAL ONLY</span><span>Choose an answer, then check it</span></div>
+            {quizQuestions.map((question, index) => {
+              const result = quizResults[question.quiz_id];
+              const selected = quizSelections[question.quiz_id];
+              return <section className="quiz-question" key={question.quiz_id}>
+                <div className="quiz-question-heading"><span>QUESTION {String(index + 1).padStart(2, "0")}</span><small>{timecode(question.timestamp_seconds)} · {question.source_label}</small></div>
+                <h4>{question.question}</h4>
+                <div className="quiz-options">{question.options.map((option, optionIndex) => <button
+                  type="button"
+                  key={optionIndex}
+                  className={selected === optionIndex ? "quiz-option selected" : "quiz-option"}
+                  disabled={!!result || !!busy}
+                  aria-pressed={selected === optionIndex}
+                  onClick={() => setQuizSelections((current) => ({ ...current, [question.quiz_id]: optionIndex }))}
+                >{String.fromCharCode(65 + optionIndex)}. {option}</button>)}</div>
+                {result ? <div className={result.is_correct ? "quiz-feedback correct" : "quiz-feedback incorrect"}>
+                  <b>{result.is_correct ? "Correct" : `Correct answer: ${result.correct_answer}`}</b>
+                  <p>{result.evidence}</p>
+                  <button type="button" onClick={() => seek(result.timestamp_seconds)}>↗ Review source moment</button>
+                </div> : <button className="quiz-check-button" type="button" disabled={selected === undefined || !!busy} onClick={() => submitQuizAnswer(question)}>{busy === `quiz-${question.quiz_id}` ? "Checking…" : "Check answer"}</button>}
+              </section>;
+            })}
+            <p>Distractors are other terms extracted from the same lecture. This is a practice aid, not a validated examination.</p>
           </div>}
           {studyGuide && <div className="study-guide-output">
             <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
