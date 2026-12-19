@@ -329,6 +329,62 @@ def search_research_library(
     }
 
 
+@app.get("/api/v1/research/compare")
+def compare_research_documents(
+    document_ids: str = Query(..., min_length=65, max_length=329),
+) -> dict[str, Any]:
+    """Compare extracted sections across 2–10 local PDFs without generating scientific conclusions."""
+    ids = list(dict.fromkeys(item.strip().lower() for item in document_ids.split(",") if item.strip()))
+    if len(ids) < 2 or len(ids) > 10:
+        raise HTTPException(status_code=422, detail="Select between 2 and 10 distinct research documents.")
+    documents: list[dict[str, Any]] = []
+    for document_id in ids:
+        validate_document_id(document_id)
+        path = RESEARCH_DIR / document_id / "document.json"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail=f"Research document {document_id} was not found.")
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=500, detail="A stored research document is invalid.") from exc
+        metadata = stored.get("metadata", {})
+        sections = stored.get("sections", [])
+        if not isinstance(metadata, dict) or not isinstance(sections, list):
+            raise HTTPException(status_code=500, detail="A stored research document has an unsupported structure.")
+        selected_sections = {}
+        for section_name in ("Abstract", "Methods", "Results", "Discussion", "Conclusion", "Limitations"):
+            matches = [section for section in sections if isinstance(section, dict) and section.get("heading") == section_name]
+            if matches:
+                selected_sections[section_name] = [
+                    {
+                        "text": str(section.get("text", ""))[:12000],
+                        "page_start": section.get("page_start"),
+                        "page_end": section.get("page_end"),
+                        "heading_as_found": section.get("heading_as_found"),
+                    }
+                    for section in matches[:3]
+                ]
+        documents.append({
+            "document_id": document_id,
+            "filename": metadata.get("filename", "Research PDF"),
+            "page_count": metadata.get("page_count"),
+            "sections": selected_sections,
+            "sections_detected": len(sections),
+        })
+    return {
+        "documents": documents,
+        "document_count": len(documents),
+        "comparison_method": "heuristic_section_extraction",
+        "cloud_processing": False,
+        "limitations": [
+            "This endpoint aligns extracted text under matching detected section headings; it does not judge study quality or reconcile scientific findings.",
+            "Missing sections may reflect PDF layout or heading-detection limitations, not absence of that content in the paper.",
+            "Only the first three occurrences per supported heading are returned, with each text excerpt capped at 12,000 characters.",
+            "Verify every statement against the original PDF and its page-level evidence before citing or relying on it.",
+        ],
+    }
+
+
 @app.get("/api/v1/research/documents/{document_id}")
 def get_research_document(document_id: str) -> dict[str, Any]:
     """Return page-numbered extracted text for one locally stored research PDF."""
