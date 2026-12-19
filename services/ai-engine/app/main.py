@@ -216,6 +216,7 @@ async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, An
                 "extraction_status": "text_extracted" if bounded else "no_text_detected",
             })
         searchable_pages = sum(1 for page in pages if page["text"])
+        sections = extract_research_sections(pages)
         metadata = {
             "document_id": document_id,
             "filename": original_name,
@@ -225,6 +226,7 @@ async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, An
             "searchable_pages": searchable_pages,
             "scanned_or_empty_pages": page_count - searchable_pages,
             "extracted_characters": total_chars,
+            "recognized_sections": len(sections),
             "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "extraction_method": "pypdf_page_text_extraction",
             "cloud_processing": False,
