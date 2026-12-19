@@ -1023,3 +1023,42 @@ def test_personal_tutor_requires_local_model_and_matching_evidence(client, monke
     missing = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What is quantum gravity?"})
     assert missing.status_code == 409
     assert client.post(f"/api/v1/videos/not-valid/tutor", json={"question": "Explain mitochondria"}).status_code == 400
+
+
+
+def test_lecture_knowledge_graph_has_provenance_and_limited_edge_semantics(client):
+    import json
+
+    job_id = "2" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 12.5, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 27, "text": "Ribosomes synthesize proteins by translating messenger RNA."},
+        {"start": 42, "text": "Mitochondria and ribosomes are cellular structures."},
+    ]}), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["cloud_processing"] is False
+    assert body["method"] == "extractive_term_cooccurrence"
+    assert body["concept_count"] > 0
+    assert all(node["evidence"] and node["sources"] for node in body["nodes"])
+    assert all(edge["relation"] == "co-mentioned" and edge["evidence"] for edge in body["edges"])
+    assert "does not establish a causal" in " ".join(body["limitations"])
+    assert any(item["timestamp_seconds"] == 12.5 for node in body["nodes"] for item in node["evidence"])
+
+
+def test_lecture_knowledge_graph_validates_limits_and_missing_source(client):
+    job_id = "1" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        '{"segments":[{"start":1,"text":"Mitochondria generate cellular energy through oxidative phosphorylation."}]}',
+        encoding="utf-8",
+    )
+    assert client.get(f"/api/v1/videos/{job_id}/knowledge-graph?max_concepts=2").status_code == 422
+    assert client.get(f"/api/v1/videos/{'0' * 32}/knowledge-graph").status_code == 404
