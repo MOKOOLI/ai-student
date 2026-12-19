@@ -34,7 +34,10 @@ Python FastAPI service in `services/ai-engine`:
 - Optional local Whisper transcription
 - Key-frame extraction
 - Optional Tesseract OCR
-- Combined speech/slide timeline with source provenance\n- Source-grounded extractive flashcards\n- Local spaced-repetition review queue with persistent Again/Hard/Good/Easy scheduling
+- Combined speech/slide timeline with source provenance
+- Source-grounded extractive flashcards
+- Local spaced-repetition review queue with persistent Again/Hard/Good/Easy scheduling
+- Adaptive 7-day study plan based on due reviews and recorded quiz mistakes
 
 ### Web application
 
@@ -46,6 +49,7 @@ Next.js App Router frontend:
 - Optional local Ollama study-guide generation
 - Source-grounded flashcards with persistent spaced repetition
 - Local multiple-choice quizzes with evidence-backed answer checking
+- Adaptive 7-day study plan using actual review and quiz history
 
 ## Run locally
 
