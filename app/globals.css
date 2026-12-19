@@ -259,3 +259,12 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .research-page p.research-no-text{color:#9a8065;font-style:italic}
 .research-truncated{display:block;margin-top:8px;color:#9a8065;font-size:9px}
 @media(max-width:620px){.research-panel{padding:14px}.research-upload-row{align-items:stretch;flex-direction:column}.research-upload-row>.primary-button{width:100%}.research-page>div{align-items:flex-start;flex-direction:column;gap:3px}}
+
+
+.research-global-search{margin:18px 0 12px}
+.research-global-results{display:grid;gap:8px;margin:12px 0 18px}
+.research-global-result{display:grid;gap:7px;padding:12px;border:1px solid #e0ebe5;border-radius:9px;background:#fff;text-align:left;cursor:pointer}
+.research-global-result:hover{border-color:#9bbfae;background:#f8fbf9}
+.research-global-result b{font-size:10px;color:#527360}
+.research-global-result span{font-size:10px;line-height:1.6;color:#5e7066;white-space:pre-wrap;overflow-wrap:anywhere}
+.research-global-result small{font-size:9px;color:#92a198}
