@@ -169,3 +169,17 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .plan-rest{margin:9px 0 0;color:#9aa8a2;font-size:9px}
 .plan-overflow{padding:10px;border-radius:7px;background:#fff7ed;color:#8d6543;font-size:9px;line-height:1.6}
 @media(max-width:620px){.plan-metrics{gap:6px}.plan-metrics>div{padding:9px}.plan-metrics strong{font-size:18px}}
+
+
+.tutor-workspace{margin-top:18px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fbfdfc}
+.tutor-workspace .timeline-head{margin-bottom:12px}
+.tutor-messages{display:grid;gap:9px;max-height:420px;overflow:auto;margin:12px 0}
+.tutor-message{max-width:92%;padding:12px 14px;border:1px solid #e3ece8;border-radius:10px;background:#fff}
+.tutor-message.user{justify-self:end;background:#eef7f3;border-color:#d8e9e1}
+.tutor-message b,.tutor-evidence>b{font-size:8px;letter-spacing:.1em;color:#6b8d81}
+.tutor-message p{margin:6px 0 0;color:#3d5750;font-size:11px;line-height:1.75;white-space:pre-wrap}
+.tutor-evidence{display:grid;gap:7px;margin-top:12px}
+.tutor-evidence>b{margin-bottom:2px}
+.tutor-evidence button{display:grid;gap:5px;text-align:left;border:1px solid #e2ece7;border-radius:8px;background:#fff;padding:10px;color:#49645b}
+.tutor-evidence button span{font-size:9px;font-weight:800;color:#588273}
+.tutor-evidence button small{font-size:10px;line-height:1.55;color:#70857d}
