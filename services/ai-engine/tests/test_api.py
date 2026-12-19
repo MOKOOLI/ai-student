@@ -961,3 +961,65 @@ def test_adaptive_study_plan_rejects_corrupt_saved_progress(client):
     (job_dir / "quiz_attempts.json").write_text('{"not":"a list"}', encoding="utf-8")
     response = client.get(f"/api/v1/videos/{job_id}/study-plan")
     assert response.status_code == 500
+
+
+
+def test_personal_tutor_answers_from_local_ollama_and_persists_session(client, monkeypatch):
+    import json
+    from io import BytesIO
+
+    job_id = "4" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 18.5, "end": 22, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 35, "end": 40, "text": "Ribosomes synthesize proteins by translating messenger RNA."},
+    ]}), encoding="utf-8")
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setattr(main.urllib.request, "urlopen", lambda *args, **kwargs:
+        type("Response", (), {
+            "__enter__": lambda self: self,
+            "__exit__": lambda self, *a: None,
+            "read": lambda self: b'{"response":"The lecture says mitochondria generate cellular energy through oxidative phosphorylation."}',
+        })())
+
+    response = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What do mitochondria generate?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["provider"] == "ollama"
+    assert body["cloud_processing"] is False
+    assert body["session_id"]
+    assert body["evidence"][0]["timestamp_seconds"] == 18.5
+    assert body["evidence"][0]["source"] == "speech transcript"
+    assert len(body["history"]) == 2
+
+    follow_up = client.post(f"/api/v1/videos/{job_id}/tutor", json={
+        "question": "Explain oxidative phosphorylation briefly",
+        "session_id": body["session_id"],
+    })
+    assert follow_up.status_code == 200
+    assert follow_up.json()["session_id"] == body["session_id"]
+    saved = json.loads((job_dir / "tutor_sessions.json").read_text(encoding="utf-8"))
+    assert len(saved[body["session_id"]]["messages"]) == 4
+
+
+def test_personal_tutor_requires_local_model_and_matching_evidence(client, monkeypatch):
+    import json
+
+    job_id = "3" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 5, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+    ]}), encoding="utf-8")
+
+    disabled = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What do mitochondria generate?"})
+    assert disabled.status_code == 503
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    missing = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What is quantum gravity?"})
+    assert missing.status_code == 409
+    assert client.post(f"/api/v1/videos/not-valid/tutor", json={"question": "Explain mitochondria"}).status_code == 400
