@@ -45,6 +45,8 @@ type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
 type ResearchSection = { section_id: string; heading: string; heading_as_found: string; page_start: number; page_end: number; text: string; character_count: number; detection_method: string };
 type ResearchComparisonDocument = { document_id: string; filename: string; page_count: number; sections_detected: number; sections: Record<string, Array<{text:string;page_start:number;page_end:number;heading_as_found:string}>> };
+type ResearchEvidenceCompareItem = ResearchEvidenceItem & { document_id: string; filename: string };
+type ResearchEvidenceComparison = { documents: Array<{document_id:string;filename:string;page_count:number;evidence_count:number}>; categories: Record<string, ResearchEvidenceCompareItem[]>; document_count: number; evidence_count: number; limitations: string[] };
 type ResearchEvidenceItem = { text: string; section: string; heading_as_found: string; page_start: number; page_end: number; page_match_method: string; method: string };
 type ResearchEvidenceMatrix = { document_id: string; filename: string; matrix: Record<string, ResearchEvidenceItem[]>; evidence_count: number; method: string; cloud_processing: boolean; limitations: string[] };
 type ResearchDocument = { recognized_sections?: number; document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
@@ -126,6 +128,7 @@ export default function Home() {
   const [researchLibrarySearched, setResearchLibrarySearched] = useState(false);
   const [researchCompareIds, setResearchCompareIds] = useState<string[]>([]);
   const [researchComparison, setResearchComparison] = useState<ResearchComparisonDocument[]>([]);
+  const [researchEvidenceComparison, setResearchEvidenceComparison] = useState<ResearchEvidenceComparison | null>(null);
   const [researchEvidenceMatrix, setResearchEvidenceMatrix] = useState<ResearchEvidenceMatrix | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -229,6 +232,7 @@ export default function Home() {
       ? current.length < 10 ? [...current, documentId] : current
       : current.filter((id) => id !== documentId));
     setResearchComparison([]);
+    setResearchEvidenceComparison(null);
   }
 
   async function compareResearchPapers() {
@@ -243,6 +247,23 @@ export default function Home() {
       setNotice("Paper sections aligned. Review each excerpt and page in its original PDF; no scientific synthesis was generated.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not compare the selected papers.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function compareResearchEvidence() {
+    if (researchCompareIds.length < 2) return;
+    setBusy("research-evidence-compare");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/evidence-compare?document_ids=${encodeURIComponent(researchCompareIds.join(","))}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as ResearchEvidenceComparison;
+      setResearchEvidenceComparison(data);
+      setNotice(`Aligned ${data.evidence_count} extracted evidence snippets across ${data.document_count} papers. Verify each original source; no pooled scientific conclusion was generated.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not compare evidence across the selected papers.");
     } finally {
       setBusy("");
     }
@@ -680,6 +701,7 @@ export default function Home() {
             {researchDocuments.length > 0 && <div className="research-compare-toolbar">
               <span>{researchCompareIds.length}/10 papers selected (choose at least 2)</span>
               <button type="button" disabled={researchCompareIds.length < 2 || !!busy} onClick={compareResearchPapers}>{busy === "research-compare" ? "Comparing…" : "Compare sections"}</button>
+              <button type="button" disabled={researchCompareIds.length < 2 || !!busy} onClick={compareResearchEvidence}>{busy === "research-evidence-compare" ? "Aligning evidence…" : "Compare evidence matrix"}</button>
             </div>}
             {researchDocuments.length ? researchDocuments.map((document) => <div className="research-document-row" key={document.document_id}>
               <label className="research-compare-check"><input type="checkbox" checked={researchCompareIds.includes(document.document_id)} onChange={(event) => toggleResearchCompare(document.document_id, event.target.checked)} disabled={!!busy || (!researchCompareIds.includes(document.document_id) && researchCompareIds.length >= 10)} /><span>Compare</span></label>
@@ -696,6 +718,17 @@ export default function Home() {
               <p className="search-footnote">This aligns detected section text only. It does not evaluate study quality, resolve conflicting findings, or establish scientific consensus.</p>
             </div>}
           </div>
+          {researchEvidenceComparison && <div className="research-evidence-comparison">
+            <div className="research-list-heading"><b>CROSS-PAPER EVIDENCE MATRIX</b><span>{researchEvidenceComparison.evidence_count} snippets · {researchEvidenceComparison.document_count} papers</span></div>
+            {Object.entries(researchEvidenceComparison.categories).map(([category, items]) => <section className="research-evidence-comparison-category" key={category}>
+              <h4>{category.replaceAll("_", " ")}</h4>
+              {items.map((item, index) => <article key={`${item.document_id}-${category}-${index}`}>
+                <p>{item.text}</p>
+                <small>{item.filename} · {item.section} · {item.page_match_method === "exact_normalized_text_match" ? "exact page" : "section range"} {item.page_start}{item.page_end !== item.page_start ? `–${item.page_end}` : ""}</small>
+              </article>)}
+            </section>)}
+            <ul className="kg-limitations">{researchEvidenceComparison.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </div>}
           {selectedResearch && <section className="research-reader">
             <div className="timeline-head"><div><h3>{selectedResearch.metadata.filename}</h3><p>{selectedResearch.metadata.page_count} pages · SHA-256: {selectedResearch.metadata.sha256.slice(0, 16)}…</p></div><span className="step-label">PAGE-LEVEL EVIDENCE</span></div>
             <form className="lecture-search" onSubmit={(event) => { event.preventDefault(); setResearchSearch(true); }}>
