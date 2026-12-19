@@ -53,6 +53,7 @@ Next.js App Router frontend:
 - Adaptive 7-day study plan using actual review and quiz history
 - Multi-turn Personal Tutor chat with timestamped supporting excerpts and locally persisted session history
 - Interactive lecture Knowledge Graph with clickable concept evidence and explicit non-causal relationship semantics
+- Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
 
 ## Run locally
 
