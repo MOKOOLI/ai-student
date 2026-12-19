@@ -1025,6 +1025,118 @@ def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
     return quiz
 
 
+@app.get("/api/v1/videos/{job_id}/knowledge-graph")
+def build_lecture_knowledge_graph(
+    job_id: str,
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Build a transparent co-occurrence graph from terms and source excerpts.
+
+    Edges mean only that two extracted terms occur in the same transcript/OCR
+    segment. They do not imply causality, hierarchy, or semantic equivalence.
+    """
+    import re
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [p for p in job_dir.glob("source.*") if p.suffix.lower() in ALLOWED_EXTENSIONS] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+    if not cards:
+        raise HTTPException(status_code=409, detail="Process lecture audio or slides before building a knowledge graph.")
+
+    concept_counts: dict[str, dict[str, Any]] = {}
+    for card in cards:
+        term = str(card["answer"]).strip()
+        key = term.casefold()
+        if not key:
+            continue
+        node = concept_counts.setdefault(key, {
+            "id": "concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+            "label": term,
+            "mentions": 0,
+            "sources": set(),
+            "evidence": [],
+        })
+        node["mentions"] += 1
+        node["sources"].add(card["source"])
+        if len(node["evidence"]) < 3:
+            node["evidence"].append({
+                "timestamp_seconds": card["timestamp_seconds"],
+                "source": card["source_label"],
+                "text": card["evidence"][:700],
+                "frame": card.get("frame"),
+            })
+
+    ranked = sorted(concept_counts.values(), key=lambda n: (-n["mentions"], n["label"].casefold()))[:max_concepts]
+    selected = {n["label"].casefold(): n for n in ranked}
+    evidence_segments: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for item in transcript.get("segments", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    evidence_segments.append({"timestamp_seconds": float(item["start"]), "source": "speech transcript", "text": content})
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for item in ocr.get("results", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    evidence_segments.append({"timestamp_seconds": float(item["timestamp_seconds"]), "source": "slide OCR", "text": content, "frame": item.get("frame")})
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored lecture evidence is invalid.") from exc
+
+    edge_map: dict[tuple[str, str], dict[str, Any]] = {}
+    for segment in evidence_segments:
+        lowered = segment["text"].casefold()
+        present = [key for key in selected if re.search(r"(?<!\\w)" + re.escape(key) + r"(?!\\w)", lowered)]
+        present = sorted(set(present))
+        for left_index, left in enumerate(present):
+            for right in present[left_index + 1:]:
+                pair = (left, right)
+                edge = edge_map.setdefault(pair, {
+                    "id": "edge-" + hashlib.sha1((left + "|" + right).encode("utf-8")).hexdigest()[:14],
+                    "source": selected[left]["id"],
+                    "target": selected[right]["id"],
+                    "relation": "co-mentioned",
+                    "evidence": [],
+                    "weight": 0,
+                })
+                edge["weight"] += 1
+                if len(edge["evidence"]) < 3:
+                    edge["evidence"].append({
+                        "timestamp_seconds": segment["timestamp_seconds"],
+                        "source": segment["source"],
+                        "text": segment["text"][:700],
+                        "frame": segment.get("frame"),
+                    })
+
+    nodes = [{
+        **{key: value for key, value in node.items() if key != "sources"},
+        "sources": sorted(node["sources"]),
+    } for node in ranked]
+    edges = sorted(edge_map.values(), key=lambda e: (-e["weight"], e["id"]))[:200]
+    return {
+        "job_id": job_id,
+        "status": "generated",
+        "nodes": nodes,
+        "edges": edges,
+        "concept_count": len(nodes),
+        "relationship_count": len(edges),
+        "method": "extractive_term_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Concept labels are extracted mechanically from lecture text and may include noisy OCR or speech-recognition terms.",
+            "A co-mentioned edge means only that both terms appeared in the same source segment; it does not establish a causal, hierarchical, or semantic relationship.",
+            "This first graph covers one lecture only and does not yet merge concepts across documents or learner sessions.",
+        ],
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/quiz")
 def generate_lecture_quiz(job_id: str, limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
     """Build deterministic multiple-choice questions from source-grounded lecture cards."""
