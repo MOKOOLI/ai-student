@@ -38,9 +38,13 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] First learner-wide review and quiz activity analytics API with per-concept provenance (mastery tracking intentionally not claimed)
 
 ## Milestone 5 — Research and documents
-- [ ] PDF, DOCX and PPTX ingestion
-- [ ] Research Assistant
-- [ ] Citation and evidence tracking for external research sources
+- [x] PDF ingestion with page-level text provenance, integrity metadata, section detection and scanned-page reporting (OCR not included)
+- [ ] DOCX and PPTX ingestion
+- [x] Research PDF foundation: local upload, listing, page reader, literal cross-document search and section alignment
+- [x] Per-paper evidence matrix with transparent keyword extraction and exact-page matching where possible
+- [x] Cross-paper evidence alignment across 2–10 PDFs, retaining document/section/page provenance and explicitly avoiding pooled conclusions (new API/UI tests submitted to CI)
+- [ ] Research Assistant with semantic retrieval and scientifically validated extraction
+- [ ] DOI/metadata enrichment and citation tracking for external research sources
 - [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
 - [x] Learner-wide local Knowledge Graph merging normalized concepts across lectures with per-document evidence provenance (API tests authored; UI integration and on-device verification pending)
 
