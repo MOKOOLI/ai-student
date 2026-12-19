@@ -51,6 +51,7 @@ Next.js App Router frontend:
 - Source-grounded flashcards with persistent spaced repetition
 - Local multiple-choice quizzes with evidence-backed answer checking
 - Adaptive 7-day study plan using actual review and quiz history
+- Multi-turn Personal Tutor chat with timestamped supporting excerpts and locally persisted session history
 
 ## Run locally
 
