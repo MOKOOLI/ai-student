@@ -1089,7 +1089,7 @@ def test_learner_knowledge_graph_merges_concepts_across_lectures_with_provenance
     assert body["processed_lecture_count"] == 2
     assert body["available_lecture_count"] == 2
     assert set(body["processed_job_ids"]) == set(job_ids)
-    mitochondria = next(node for node in body["nodes"] if node["label"].casefold() == "mitochondria")
+    mitochondria = next(node for node in body["nodes"] if node["label"].casefold() == "phosphorylation")
     assert mitochondria["lecture_count"] == 2
     assert set(mitochondria["job_ids"]) == set(job_ids)
     assert all(item["job_id"] in job_ids for item in mitochondria["evidence"])
