@@ -162,7 +162,7 @@ def build_research_evidence_matrix(sections: list[dict[str, Any]]) -> dict[str, 
         if not isinstance(section, dict):
             continue
         raw_text = str(section.get("text", ""))
-        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\\s+|\\n+", raw_text) if part.strip()]
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", raw_text) if part.strip()]
         for sentence in sentences:
             normalized = sentence.casefold()
             for category, terms in RESEARCH_MATRIX_CATEGORIES.items():
