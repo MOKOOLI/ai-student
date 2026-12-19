@@ -103,6 +103,7 @@ export default function Home() {
     setAskEvidence([]);
     setFlashcards([]);
     setRevealedCards([]);
+    setReviewStates({});
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
