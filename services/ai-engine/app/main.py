@@ -154,10 +154,22 @@ RESEARCH_MATRIX_CATEGORIES: dict[str, tuple[str, ...]] = {
 }
 
 
-def build_research_evidence_matrix(sections: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """Collect keyword-triggered sentence evidence; never infer absent study details."""
+def _normalize_research_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().casefold()
+
+
+def build_research_evidence_matrix(
+    sections: list[dict[str, Any]],
+    pages: list[dict[str, Any]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Collect keyword-triggered sentence evidence with exact-page matching when possible."""
     matrix: dict[str, list[dict[str, Any]]] = {key: [] for key in RESEARCH_MATRIX_CATEGORIES}
-    seen: set[tuple[str, str, int, int]] = set()
+    seen: set[tuple[str, str, int]] = set()
+    page_texts = [
+        (int(page.get("page_number") or 0), _normalize_research_text(str(page.get("text", ""))))
+        for page in (pages or [])
+        if isinstance(page, dict)
+    ]
     for section in sections:
         if not isinstance(section, dict):
             continue
@@ -168,9 +180,20 @@ def build_research_evidence_matrix(sections: list[dict[str, Any]]) -> dict[str, 
             for category, terms in RESEARCH_MATRIX_CATEGORIES.items():
                 if not any(term in normalized for term in terms):
                     continue
-                page_start = int(section.get("page_start") or 0)
-                page_end = int(section.get("page_end") or page_start)
-                key = (category, sentence, page_start, page_end)
+                section_start = int(section.get("page_start") or 0)
+                section_end = int(section.get("page_end") or section_start)
+                normalized_sentence = _normalize_research_text(sentence)
+                exact_pages = [
+                    number for number, page_text in page_texts
+                    if normalized_sentence and normalized_sentence in page_text
+                ]
+                if exact_pages:
+                    page_start = page_end = exact_pages[0]
+                    page_match_method = "exact_normalized_text_match"
+                else:
+                    page_start, page_end = section_start, section_end
+                    page_match_method = "section_range_fallback"
+                key = (category, sentence, page_start)
                 if key in seen:
                     continue
                 seen.add(key)
@@ -180,6 +203,7 @@ def build_research_evidence_matrix(sections: list[dict[str, Any]]) -> dict[str, 
                     "heading_as_found": str(section.get("heading_as_found", "")),
                     "page_start": page_start,
                     "page_end": page_end,
+                    "page_match_method": page_match_method,
                     "method": "keyword_triggered_sentence_extraction",
                 })
                 if len(matrix[category]) >= 30:
@@ -387,7 +411,7 @@ def get_research_evidence_matrix(document_id: str) -> dict[str, Any]:
     sections = stored.get("sections", [])
     if not isinstance(sections, list):
         raise HTTPException(status_code=500, detail="Stored research sections have an unsupported structure.")
-    matrix = build_research_evidence_matrix(sections)
+    matrix = build_research_evidence_matrix(sections, stored.get("pages", []))
     return {
         "document_id": document_id,
         "filename": stored.get("metadata", {}).get("filename", "Research PDF"),
@@ -398,7 +422,7 @@ def get_research_evidence_matrix(document_id: str) -> dict[str, Any]:
         "limitations": [
             "Fields contain sentences selected by transparent keyword triggers; they are not validated study annotations or AI-generated conclusions.",
             "A sentence may be relevant to more than one field, and keyword matches can be false positives or miss relevant evidence.",
-            "Page references point to the containing detected section range, not necessarily the exact sentence page.",
+            "Page references use an exact normalized text match against extracted page text when possible; otherwise they fall back to the detected section range.",
             "An absent field means no matching sentence was detected, not that the paper lacks that information.",
             "Verify every excerpt in the original PDF before using it in a review, manuscript, or clinical decision.",
         ],
