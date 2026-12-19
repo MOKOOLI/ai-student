@@ -112,7 +112,13 @@ export default function Home() {
   const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
-  const [researchFile, setResearchFile] = useState<File | null>(null);\n  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);\n  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);\n  const [researchQuery, setResearchQuery] = useState("");\n  const [researchSearch, setResearchSearch] = useState(false);
+  const [researchFile, setResearchFile] = useState<File | null>(null);
+  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);\n  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);
+  const [researchQuery, setResearchQuery] = useState("");
+  const [researchSearch, setResearchSearch] = useState(false);
+  const [researchLibraryQuery, setResearchLibraryQuery] = useState("");
+  const [researchLibraryResults, setResearchLibraryResults] = useState<Array<{document_id:string;filename:string;page_number:number;excerpt:string;match_count_on_page:number;evidence_location:string}>>([]);
+  const [researchLibrarySearched, setResearchLibrarySearched] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -150,6 +156,24 @@ export default function Home() {
     setSearchQuery("");
     setError("");
     setNotice(next ? "Ready to process locally. Nothing is sent to a cloud service." : "Your files stay on this computer's local AI engine.");
+  }
+
+  async function searchResearchLibrary() {
+    const query = researchLibraryQuery.trim();
+    if (query.length < 2) return;
+    setBusy("research-search");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/search?q=${encodeURIComponent(query)}&max_results=50`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchLibraryResults(Array.isArray(data.results) ? data.results : []);
+      setResearchLibrarySearched(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not search the research library.");
+    } finally {
+      setBusy("");
+    }
   }
 
   async function loadResearchLibrary() {
@@ -605,6 +629,16 @@ export default function Home() {
             <label className="research-file-picker"><span>＋</span><input type="file" accept=".pdf,application/pdf" onChange={(event) => setResearchFile(event.target.files?.[0] || null)} /><b>{researchFile ? researchFile.name : "Choose a research PDF"}</b><small>{researchFile ? `${(researchFile.size / (1024 * 1024)).toFixed(1)} MB selected` : "PDF only · maximum 50 MB by default"}</small></label>
             <button type="button" className="primary-button" disabled={!researchFile || !!busy} onClick={uploadResearchDocument}>{busy === "research-upload" ? "Indexing…" : "Upload & index PDF"} ↗</button>
           </div>
+          <form className="lecture-search research-global-search" onSubmit={(event) => { event.preventDefault(); searchResearchLibrary(); }}>
+            <input aria-label="Search all research PDFs" value={researchLibraryQuery} onChange={(event) => { setResearchLibraryQuery(event.target.value); setResearchLibrarySearched(false); }} placeholder="Search across every indexed paper…" maxLength={120} />
+            <button type="submit" disabled={researchLibraryQuery.trim().length < 2 || !!busy}>{busy === "research-search" ? "Searching…" : "Search library"}</button>
+          </form>
+          {researchLibrarySearched && <div className="research-global-results">
+            <div className="research-list-heading"><b>LIBRARY SEARCH RESULTS</b><span>{researchLibraryResults.length} matching pages</span></div>
+            {researchLibraryResults.length ? researchLibraryResults.map((result, index) => <button type="button" className="research-global-result" key={`${result.document_id}-${result.page_number}-${index}`} onClick={() => openResearchDocument(result.document_id)}>
+              <b>{result.filename} · Page {result.page_number}</b><span>{result.excerpt}</span><small>{result.match_count_on_page} match(es) on this page · {result.evidence_location}</small>
+            </button>) : <p className="search-empty">No literal matches found. Try a shorter term or confirm that the PDF contains extractable text.</p>}
+          </div>}
           <div className="research-library-list">
             <div className="research-list-heading"><b>LOCAL DOCUMENTS</b><span>{researchDocuments.length} indexed</span></div>
             {researchDocuments.length ? researchDocuments.map((document) => <button type="button" className={selectedResearch?.metadata.document_id === document.document_id ? "research-document selected" : "research-document"} key={document.document_id} onClick={() => openResearchDocument(document.document_id)} disabled={!!busy}>
