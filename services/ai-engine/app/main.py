@@ -206,6 +206,67 @@ def list_research_documents() -> dict[str, Any]:
     return {"documents": documents, "count": len(documents), "cloud_processing": False}
 
 
+@app.get("/api/v1/research/search")
+def search_research_library(
+    q: str = Query(..., min_length=2, max_length=120),
+    max_results: int = Query(20, ge=1, le=100),
+) -> dict[str, Any]:
+    """Search extracted local PDF text and return page-level evidence snippets."""
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search query must contain at least two non-space characters.")
+    if not RESEARCH_DIR.is_dir():
+        return {"query": query, "results": [], "count": 0, "cloud_processing": False}
+    needle = query.casefold()
+    results: list[dict[str, Any]] = []
+    for document_file in RESEARCH_DIR.glob("*/document.json"):
+        if len(results) >= max_results:
+            break
+        try:
+            stored = json.loads(document_file.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            pages = stored.get("pages", [])
+            if not isinstance(metadata, dict) or not isinstance(pages, list):
+                continue
+            for page in pages:
+                if len(results) >= max_results:
+                    break
+                if not isinstance(page, dict):
+                    continue
+                page_text = str(page.get("text", ""))
+                folded = page_text.casefold()
+                start = folded.find(needle)
+                if start < 0:
+                    continue
+                left = max(0, start - 240)
+                right = min(len(page_text), start + len(query) + 360)
+                excerpt = page_text[left:right]
+                results.append({
+                    "document_id": metadata.get("document_id", document_file.parent.name),
+                    "filename": metadata.get("filename", "Research PDF"),
+                    "page_number": page.get("page_number"),
+                    "excerpt": ("…" if left else "") + excerpt + ("…" if right < len(page_text) else ""),
+                    "match_count_on_page": folded.count(needle),
+                    "match_type": "case_insensitive_substring",
+                    "evidence_location": f"page {page.get('page_number')}",
+                })
+        except (OSError, json.JSONDecodeError):
+            continue
+    return {
+        "query": query,
+        "results": results,
+        "count": len(results),
+        "max_results": max_results,
+        "method": "local_case_insensitive_substring_search",
+        "cloud_processing": False,
+        "limitations": [
+            "Search is literal substring matching, not semantic or concept search.",
+            "Only text extracted from PDFs is searchable; scanned pages without OCR are excluded.",
+            "Results are capped and ordered by local document storage order, not relevance ranking.",
+        ],
+    }
+
+
 @app.get("/api/v1/research/documents/{document_id}")
 def get_research_document(document_id: str) -> dict[str, Any]:
     """Return page-numbered extracted text for one locally stored research PDF."""
