@@ -1166,3 +1166,77 @@ def test_learner_learning_analytics_validates_limits_and_skips_empty_library(cli
     assert response.status_code == 200
     assert response.json()["processed_lecture_count"] == 0
     assert response.json()["concepts"] == []
+
+
+
+def test_research_pdf_upload_extracts_page_provenance(client, monkeypatch):
+    class FakePage:
+        def __init__(self, value):
+            self.value = value
+
+        def extract_text(self):
+            return self.value
+
+    class FakeReader:
+        def __init__(self, stream, strict=False):
+            self.is_encrypted = False
+            self.pages = [FakePage("Abstract and methods"), FakePage("")]
+
+    monkeypatch.setattr(main, "PdfReader", FakeReader)
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.pdf", b"%PDF-1.7 fake-pdf-content", "application/pdf")},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["status"] == "indexed"
+    assert body["page_count"] == 2
+    assert body["searchable_pages"] == 1
+    assert body["scanned_or_empty_pages"] == 1
+    assert body["cloud_processing"] is False
+    document = client.get(f"/api/v1/research/documents/{body['document_id']}").json()
+    assert document["pages"][0]["page_number"] == 1
+    assert document["pages"][0]["text"] == "Abstract and methods"
+    assert document["pages"][1]["extraction_status"] == "no_text_detected"
+
+
+def test_research_pdf_rejects_non_pdf_signature(client):
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.pdf", b"not-a-pdf", "application/pdf")},
+    )
+    assert response.status_code == 422
+
+
+def test_research_pdf_rejects_wrong_extension(client):
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.docx", b"%PDF-1.7", "application/pdf")},
+    )
+    assert response.status_code == 415
+
+
+def test_research_pdf_enforces_page_limit_and_cleans_up(client, monkeypatch):
+    class FakePage:
+        def extract_text(self):
+            return "text"
+
+    class FakeReader:
+        def __init__(self, stream, strict=False):
+            self.is_encrypted = False
+            self.pages = [FakePage(), FakePage()]
+
+    monkeypatch.setattr(main, "PdfReader", FakeReader)
+    monkeypatch.setattr(main, "MAX_RESEARCH_PAGES", 1)
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.pdf", b"%PDF-1.7 content", "application/pdf")},
+    )
+    assert response.status_code == 413
+    assert not list((main.DATA_ROOT / "research").glob("*"))
+
+
+def test_research_document_listing_and_invalid_ids(client):
+    assert client.get("/api/v1/research/documents").json()["count"] == 0
+    assert client.get("/api/v1/research/documents/not-valid").status_code == 400
+    assert client.get(f"/api/v1/research/documents/{'a' * 32}").status_code == 404
