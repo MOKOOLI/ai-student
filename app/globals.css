@@ -294,3 +294,15 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .research-comparison-paper section p{margin:5px 0 0;padding:8px;background:#fff;border-radius:6px;color:#5d7065;font-size:10px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 .research-comparison-paper section p small{display:block;margin-top:5px;color:#93a198;font-size:9px}
 @media(max-width:600px){.research-compare-toolbar{align-items:flex-start;flex-direction:column}.research-document-row{gap:5px}.research-compare-check{flex-basis:58px}}
+
+
+/* Evidence matrix: sentence-level source snippets, not synthesized study facts */
+.research-evidence-matrix{margin:18px 0;padding:14px;border:1px solid #dfeae3;border-radius:10px;background:#fbfdfb}
+.research-matrix-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.research-matrix-card{min-width:0;padding:12px;border:1px solid #e3ece7;border-radius:8px;background:#fff}
+.research-matrix-card h4{margin:0 0 9px;color:#527360;font-size:10px;text-transform:capitalize;letter-spacing:.04em}
+.research-matrix-evidence{padding:9px 0;border-top:1px solid #edf2ee}
+.research-matrix-evidence:first-of-type{border-top:0;padding-top:0}
+.research-matrix-evidence p{margin:0;color:#52675c;font-size:10px;line-height:1.65;overflow-wrap:anywhere}
+.research-matrix-evidence small{display:block;margin-top:6px;color:#91a096;font-size:9px}
+@media(max-width:620px){.research-matrix-grid{grid-template-columns:1fr}.research-evidence-matrix{padding:10px}}
