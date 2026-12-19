@@ -1137,6 +1137,146 @@ def build_lecture_knowledge_graph(
     }
 
 
+@app.get("/api/v1/knowledge-graph")
+def build_learner_knowledge_graph(
+    max_jobs: int = Query(50, ge=1, le=100),
+    max_concepts: int = Query(120, ge=5, le=300),
+) -> dict[str, Any]:
+    """Aggregate lecture graphs into a learner-wide, provenance-preserving graph.
+
+    Identical normalized labels are merged across lectures. Co-mentioned edges
+    are aggregated only from within-lecture evidence; this endpoint does not
+    infer relationships merely because concepts occur in different lectures.
+    """
+    ensure_workspace()
+    job_dirs = sorted(
+        (
+            path for path in JOB_DIR.iterdir()
+            if path.is_dir()
+            and len(path.name) == 32
+            and all(char in "0123456789abcdef" for char in path.name)
+            and any(
+                source.is_file() and source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in path.glob("source.*")
+            )
+        ),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )[:max_jobs]
+
+    merged_nodes: dict[str, dict[str, Any]] = {}
+    merged_edges: dict[tuple[str, str], dict[str, Any]] = {}
+    processed_jobs: list[str] = []
+    skipped_jobs: list[dict[str, str]] = []
+
+    for job_dir in job_dirs:
+        try:
+            graph = build_lecture_knowledge_graph(job_dir.name, max_concepts=120)
+        except HTTPException as exc:
+            skipped_jobs.append({
+                "job_id": job_dir.name,
+                "reason": "lecture_graph_unavailable",
+                "detail": str(exc.detail)[:180],
+            })
+            continue
+
+        processed_jobs.append(job_dir.name)
+        local_id_to_key: dict[str, str] = {}
+        for node in graph["nodes"]:
+            key = str(node["label"]).strip().casefold()
+            if not key:
+                continue
+            local_id_to_key[node["id"]] = key
+            merged = merged_nodes.setdefault(key, {
+                "id": "concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+                "label": node["label"],
+                "lecture_count": 0,
+                "mention_count": 0,
+                "job_ids": [],
+                "sources": set(),
+                "evidence": [],
+            })
+            merged["lecture_count"] += 1
+            merged["mention_count"] += int(node.get("mentions", 0))
+            merged["job_ids"].append(job_dir.name)
+            merged["sources"].update(node.get("sources", []))
+            for evidence in node.get("evidence", [])[:3]:
+                if len(merged["evidence"]) < 8:
+                    merged["evidence"].append({
+                        **evidence,
+                        "job_id": job_dir.name,
+                    })
+
+        for edge in graph["edges"]:
+            left = local_id_to_key.get(edge["source"])
+            right = local_id_to_key.get(edge["target"])
+            if not left or not right or left == right:
+                continue
+            pair = tuple(sorted((left, right)))
+            merged = merged_edges.setdefault(pair, {
+                "id": "edge-" + hashlib.sha1((pair[0] + "|" + pair[1]).encode("utf-8")).hexdigest()[:14],
+                "source": "concept-" + hashlib.sha1(pair[0].encode("utf-8")).hexdigest()[:14],
+                "target": "concept-" + hashlib.sha1(pair[1].encode("utf-8")).hexdigest()[:14],
+                "relation": "co-mentioned-within-lecture",
+                "lecture_count": 0,
+                "weight": 0,
+                "job_ids": [],
+                "evidence": [],
+            })
+            merged["lecture_count"] += 1
+            merged["weight"] += int(edge.get("weight", 0))
+            merged["job_ids"].append(job_dir.name)
+            for evidence in edge.get("evidence", [])[:3]:
+                if len(merged["evidence"]) < 8:
+                    merged["evidence"].append({
+                        **evidence,
+                        "job_id": job_dir.name,
+                    })
+
+    ranked_nodes = sorted(
+        merged_nodes.values(),
+        key=lambda node: (-node["lecture_count"], -node["mention_count"], node["label"].casefold()),
+    )[:max_concepts]
+    selected_ids = {node["id"] for node in ranked_nodes}
+    nodes = [{
+        **node,
+        "job_ids": sorted(set(node["job_ids"])),
+        "sources": sorted(node["sources"]),
+    } for node in ranked_nodes]
+    edges = [
+        {
+            **edge,
+            "job_ids": sorted(set(edge["job_ids"])),
+        }
+        for edge in merged_edges.values()
+        if edge["source"] in selected_ids and edge["target"] in selected_ids
+    ]
+    edges.sort(key=lambda edge: (-edge["lecture_count"], -edge["weight"], edge["id"]))
+    edges = edges[:500]
+
+    return {
+        "status": "generated",
+        "scope": "learner_local_library",
+        "processed_lecture_count": len(processed_jobs),
+        "available_lecture_count": len(job_dirs),
+        "processed_job_ids": processed_jobs,
+        "skipped_lectures": skipped_jobs,
+        "concept_count": len(nodes),
+        "relationship_count": len(edges),
+        "nodes": nodes,
+        "edges": edges,
+        "method": "cross_lecture_label_merge_and_within_lecture_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Concepts are merged by normalized exact text labels; synonyms and translations are not resolved.",
+            "A relationship is counted only when both concepts co-occur in the same transcript/OCR segment within a lecture.",
+            "A co-mentioned relationship is not evidence of causality, hierarchy, semantic equivalence, or a relationship across lectures.",
+            "Only the most recently modified eligible local lecture folders up to max_jobs are considered.",
+            "This is an evidence index, not a validated measure of learner knowledge or mastery.",
+        ],
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/quiz")
 def generate_lecture_quiz(job_id: str, limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
     """Build deterministic multiple-choice questions from source-grounded lecture cards."""
