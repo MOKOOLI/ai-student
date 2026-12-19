@@ -40,9 +40,12 @@ Python FastAPI service in `services/ai-engine`:
 
 Next.js App Router frontend:
 - Video upload and local preview
-- Processing status
-- Local transcription, key-frame and OCR actions
-- Timestamped timeline that seeks the local video preview
+- Processing status and local transcription, key-frame and OCR actions
+- Timestamped speech/slide timeline and literal lecture search
+- Ask My Lecture evidence retrieval with source timestamps
+- Optional local Ollama study-guide generation
+- Source-grounded flashcards with persistent spaced repetition
+- Local multiple-choice quizzes with evidence-backed answer checking
 
 ## Run locally
 
