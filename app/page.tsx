@@ -45,7 +45,7 @@ type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
 type ResearchSection = { section_id: string; heading: string; heading_as_found: string; page_start: number; page_end: number; text: string; character_count: number; detection_method: string };
 type ResearchComparisonDocument = { document_id: string; filename: string; page_count: number; sections_detected: number; sections: Record<string, Array<{text:string;page_start:number;page_end:number;heading_as_found:string}>> };
-type ResearchEvidenceItem = { text: string; section: string; heading_as_found: string; page_start: number; page_end: number; method: string };
+type ResearchEvidenceItem = { text: string; section: string; heading_as_found: string; page_start: number; page_end: number; page_match_method: string; method: string };
 type ResearchEvidenceMatrix = { document_id: string; filename: string; matrix: Record<string, ResearchEvidenceItem[]>; evidence_count: number; method: string; cloud_processing: boolean; limitations: string[] };
 type ResearchDocument = { recognized_sections?: number; document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
 type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
@@ -710,7 +710,7 @@ export default function Home() {
                   <h4>{field.replaceAll("_", " ")}</h4>
                   {items.map((item, index) => <div className="research-matrix-evidence" key={index}>
                     <p>{item.text}</p>
-                    <small>{item.section} · pages {item.page_start}{item.page_end !== item.page_start ? `–${item.page_end}` : ""}</small>
+                    <small>{item.section} · {item.page_match_method === "exact_normalized_text_match" ? "exact page" : "section range"} {item.page_start}{item.page_end !== item.page_start ? `–${item.page_end}` : ""}</small>
                   </div>)}
                 </article>)}
               </div> : <p className="search-empty">No sentences matched the current evidence-field keywords. This does not mean the paper lacks these details.</p>}
