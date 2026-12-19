@@ -891,3 +891,70 @@ def test_quiz_attempt_rejects_unknown_question_and_out_of_range_choice(client):
         json={"quiz_id": question["quiz_id"], "selected_option_index": 3},
     )
     assert invalid.status_code == 422
+
+
+def test_adaptive_study_plan_prioritizes_due_reviews_and_quiz_mistakes(client):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    job_id = "7" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+        {"start": 40, "text": "Ribosomes synthesize proteins by translating messenger RNA sequences."},
+    ]}), encoding="utf-8")
+
+    cards = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"]
+    assert len(cards) >= 2
+    future = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat().replace("+00:00", "Z")
+    (job_dir / "flashcard_reviews.json").write_text(json.dumps({
+        cards[0]["card_id"]: {"due_at": future, "repetitions": 1},
+    }), encoding="utf-8")
+    (job_dir / "quiz_attempts.json").write_text(json.dumps([
+        {"quiz_id": "quiz-missed-1", "is_correct": False},
+        {"quiz_id": "quiz-missed-1", "is_correct": False},
+        {"quiz_id": "quiz-correct-1", "is_correct": True},
+    ]), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/study-plan?days=3&minutes_per_day=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["cloud_processing"] is False
+    assert body["progress"]["total_flashcards"] == len(cards)
+    assert body["progress"]["missed_quiz_questions"] == 1
+    assert body["scheduled"]["due_flashcards"] >= 1
+    assert body["scheduled"]["quiz_retries"] == 1
+    assert len(body["days"]) == 3
+    assert all(day["estimated_minutes"] <= 10 for day in body["days"])
+    first_kinds = [task["kind"] for task in body["days"][0]["tasks"]]
+    assert first_kinds[0] == "review_due"
+
+
+def test_adaptive_study_plan_validates_horizon_and_capacity(client):
+    job_id = "6" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        '{"segments":[{"start":1,"text":"Mitochondria generate cellular energy through oxidative phosphorylation."}]}',
+        encoding="utf-8",
+    )
+    assert client.get(f"/api/v1/videos/{job_id}/study-plan?days=0").status_code == 422
+    assert client.get(f"/api/v1/videos/{job_id}/study-plan?minutes_per_day=5").status_code == 422
+
+
+def test_adaptive_study_plan_rejects_corrupt_saved_progress(client):
+    job_id = "5" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        '{"segments":[{"start":1,"text":"Mitochondria generate cellular energy through oxidative phosphorylation."}]}',
+        encoding="utf-8",
+    )
+    (job_dir / "quiz_attempts.json").write_text('{"not":"a list"}', encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/study-plan")
+    assert response.status_code == 500
