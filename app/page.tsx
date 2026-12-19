@@ -102,7 +102,8 @@ export default function Home() {
   const [tutorQuestion, setTutorQuestion] = useState("");
   const [tutorSessionId, setTutorSessionId] = useState("");
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
-  const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);\n  const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
+  const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
+  const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -133,7 +134,8 @@ export default function Home() {
     setTutorQuestion("");
     setTutorSessionId("");
     setTutorMessages([]);
-    setTutorEvidence([]);\n    setKnowledgeGraph(null);
+    setTutorEvidence([]);
+    setKnowledgeGraph(null);
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
