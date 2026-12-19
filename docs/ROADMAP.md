@@ -40,7 +40,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [ ] PDF, DOCX and PPTX ingestion
 - [ ] Research Assistant
 - [ ] Citation and evidence tracking for external research sources
-- [ ] Knowledge Graph
+- [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links (semantic cross-document graph pending)
 
 ## Milestone 6 — Complete learning suite
 - [ ] Problem Solver
