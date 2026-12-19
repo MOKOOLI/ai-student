@@ -331,7 +331,7 @@ def search_research_library(
 
 @app.get("/api/v1/research/compare")
 def compare_research_documents(
-    document_ids: str = Query(..., min_length=65, max_length=329),
+    document_ids: str = Query(..., min_length=1, max_length=329),
 ) -> dict[str, Any]:
     """Compare extracted sections across 2–10 local PDFs without generating scientific conclusions."""
     ids = list(dict.fromkeys(item.strip().lower() for item in document_ids.split(",") if item.strip()))
