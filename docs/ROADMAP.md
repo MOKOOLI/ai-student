@@ -35,6 +35,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] Source-grounded extractive flashcards with evidence and timestamps (API tests pass; local end-to-end run pending)
 - [x] Local spaced-repetition scheduling with persistent per-lecture review state (API tests pass; local end-to-end run pending)
 - [ ] Memory Coach with learner-level review analytics and mastery tracking
+- [x] First learner-wide review and quiz activity analytics API with per-concept provenance (mastery tracking intentionally not claimed)
 
 ## Milestone 5 — Research and documents
 - [ ] PDF, DOCX and PPTX ingestion
