@@ -143,6 +143,50 @@ def extract_research_sections(pages: list[dict[str, Any]]) -> list[dict[str, Any
     return sections
 
 
+RESEARCH_MATRIX_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "study_design": ("randomized", "retrospective", "prospective", "cohort", "case-control", "cross-sectional", "in vitro", "in vivo", "phase i", "phase ii", "phase iii", "phase 1", "phase 2", "phase 3", "systematic review", "meta-analysis"),
+    "population": ("patients", "participants", "subjects", "donors", "healthy volunteers", "mice", "rats", "children", "adults", "cell line"),
+    "intervention": ("received", "treated with", "administered", "transplanted", "infused", "exposed to", "intervention"),
+    "comparator": ("control group", "placebo", "compared with", "compared to", "versus", "vs.", "standard of care"),
+    "outcomes": ("primary endpoint", "secondary endpoint", "outcome", "endpoint", "overall survival", "progression-free survival", "response rate", "adverse events"),
+    "results": ("increased", "decreased", "improved", "reduced", "higher", "lower", "hazard ratio", "odds ratio", "confidence interval", "p <", "p=", "significant"),
+    "limitations": ("limitation", "limitations", "limited by", "small sample", "underpowered", "cannot exclude", "not powered", "single-center", "single centre"),
+}
+
+
+def build_research_evidence_matrix(sections: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Collect keyword-triggered sentence evidence; never infer absent study details."""
+    matrix: dict[str, list[dict[str, Any]]] = {key: [] for key in RESEARCH_MATRIX_CATEGORIES}
+    seen: set[tuple[str, str, int, int]] = set()
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        raw_text = str(section.get("text", ""))
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\\s+|\\n+", raw_text) if part.strip()]
+        for sentence in sentences:
+            normalized = sentence.casefold()
+            for category, terms in RESEARCH_MATRIX_CATEGORIES.items():
+                if not any(term in normalized for term in terms):
+                    continue
+                page_start = int(section.get("page_start") or 0)
+                page_end = int(section.get("page_end") or page_start)
+                key = (category, sentence, page_start, page_end)
+                if key in seen:
+                    continue
+                seen.add(key)
+                matrix[category].append({
+                    "text": sentence[:1600],
+                    "section": str(section.get("heading", "Unknown")),
+                    "heading_as_found": str(section.get("heading_as_found", "")),
+                    "page_start": page_start,
+                    "page_end": page_end,
+                    "method": "keyword_triggered_sentence_extraction",
+                })
+                if len(matrix[category]) >= 30:
+                    break
+    return {key: value for key, value in matrix.items() if value}
+
+
 def validate_document_id(document_id: str) -> None:
     if len(document_id) != 32 or any(ch not in "0123456789abcdef" for ch in document_id.lower()):
         raise HTTPException(status_code=400, detail="Invalid research document ID.")
@@ -325,6 +369,38 @@ def search_research_library(
             "Search is literal substring matching, not semantic or concept search.",
             "Only text extracted from PDFs is searchable; scanned pages without OCR are excluded.",
             "Results are capped and ordered by local document storage order, not relevance ranking.",
+        ],
+    }
+
+
+@app.get("/api/v1/research/evidence-matrix/{document_id}")
+def get_research_evidence_matrix(document_id: str) -> dict[str, Any]:
+    """Return transparent, keyword-triggered evidence snippets grouped into study fields."""
+    validate_document_id(document_id)
+    path = RESEARCH_DIR / document_id / "document.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Research document was not found.")
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored research document is invalid.") from exc
+    sections = stored.get("sections", [])
+    if not isinstance(sections, list):
+        raise HTTPException(status_code=500, detail="Stored research sections have an unsupported structure.")
+    matrix = build_research_evidence_matrix(sections)
+    return {
+        "document_id": document_id,
+        "filename": stored.get("metadata", {}).get("filename", "Research PDF"),
+        "matrix": matrix,
+        "evidence_count": sum(len(items) for items in matrix.values()),
+        "method": "keyword_triggered_sentence_extraction",
+        "cloud_processing": False,
+        "limitations": [
+            "Fields contain sentences selected by transparent keyword triggers; they are not validated study annotations or AI-generated conclusions.",
+            "A sentence may be relevant to more than one field, and keyword matches can be false positives or miss relevant evidence.",
+            "Page references point to the containing detected section range, not necessarily the exact sentence page.",
+            "An absent field means no matching sentence was detected, not that the paper lacks that information.",
+            "Verify every excerpt in the original PDF before using it in a review, manuscript, or clinical decision.",
         ],
     }
 
