@@ -1337,6 +1337,182 @@ def submit_quiz_attempt(job_id: str, payload: QuizAttemptRequest) -> dict[str, A
     }
 
 
+@app.get("/api/v1/learning-analytics")
+def get_learner_learning_analytics(
+    max_jobs: int = Query(50, ge=1, le=100),
+    max_concepts: int = Query(100, ge=5, le=300),
+) -> dict[str, Any]:
+    """Aggregate observed review and quiz signals across local lecture jobs.
+
+    This endpoint reports activity counters and due dates only. It deliberately
+    does not convert sparse behavioral data into a mastery or ability score.
+    """
+    ensure_workspace()
+    eligible = sorted(
+        (
+            path for path in JOB_DIR.iterdir()
+            if path.is_dir()
+            and len(path.name) == 32
+            and all(char in "0123456789abcdef" for char in path.name)
+            and any(
+                source.is_file() and source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in path.glob("source.*")
+            )
+        ),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    selected_jobs = eligible[:max_jobs]
+    now = datetime.now(timezone.utc)
+    concepts: dict[str, dict[str, Any]] = {}
+    processed_jobs: list[str] = []
+    skipped_jobs: list[dict[str, str]] = []
+    totals = {
+        "flashcards": 0,
+        "review_events": 0,
+        "due_flashcards": 0,
+        "quiz_attempts": 0,
+        "incorrect_quiz_attempts": 0,
+    }
+
+    for job_dir in selected_jobs:
+        job_id = job_dir.name
+        try:
+            cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+            review_path = job_dir / "flashcard_reviews.json"
+            attempts_path = job_dir / "quiz_attempts.json"
+            reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+            attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+            if not isinstance(reviews, dict) or not isinstance(attempts, list):
+                raise ValueError("Saved learning progress has an invalid shape.")
+
+            card_lookup: dict[str, str] = {}
+            for card in cards:
+                card_id = str(card["card_id"])
+                key = str(card["answer"]).strip().casefold()
+                if not key:
+                    continue
+                card_lookup[card_id] = key
+                signal = concepts.setdefault(key, {
+                    "concept_id": "concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+                    "label": str(card["answer"]).strip(),
+                    "lecture_count": 0,
+                    "job_ids": [],
+                    "flashcard_count": 0,
+                    "review_events": 0,
+                    "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0},
+                    "due_flashcards": 0,
+                    "quiz_attempts": 0,
+                    "incorrect_quiz_attempts": 0,
+                    "last_reviewed_at": None,
+                })
+                signal["flashcard_count"] += 1
+                if job_id not in signal["job_ids"]:
+                    signal["job_ids"].append(job_id)
+
+            job_due = 0
+            job_review_events = 0
+            for card_id, state in reviews.items():
+                key = card_lookup.get(str(card_id))
+                if key is None:
+                    continue
+                if not isinstance(state, dict):
+                    raise ValueError("A saved flashcard review record is invalid.")
+                signal = concepts[key]
+                rating = state.get("last_rating")
+                rating_names = {0: "again", 1: "hard", 2: "good", 3: "easy"}
+                if rating in rating_names:
+                    signal["ratings"][rating_names[rating]] += 1
+                    signal["review_events"] += 1
+                    job_review_events += 1
+                last_reviewed = state.get("last_reviewed_at")
+                if last_reviewed:
+                    if not isinstance(last_reviewed, str):
+                        raise ValueError("A saved review timestamp is invalid.")
+                    if not signal["last_reviewed_at"] or last_reviewed > signal["last_reviewed_at"]:
+                        signal["last_reviewed_at"] = last_reviewed
+                due_at = state.get("due_at")
+                if due_at:
+                    parsed_due = datetime.fromisoformat(str(due_at).replace("Z", "+00:00"))
+                    if parsed_due.tzinfo is None:
+                        parsed_due = parsed_due.replace(tzinfo=timezone.utc)
+                    if parsed_due <= now:
+                        signal["due_flashcards"] += 1
+                        job_due += 1
+
+            job_attempts = 0
+            job_incorrect = 0
+            for attempt in attempts:
+                if not isinstance(attempt, dict):
+                    raise ValueError("A saved quiz attempt is invalid.")
+                key = card_lookup.get(str(attempt.get("card_id", "")))
+                if key is None:
+                    continue
+                signal = concepts[key]
+                signal["quiz_attempts"] += 1
+                job_attempts += 1
+                if attempt.get("is_correct") is False:
+                    signal["incorrect_quiz_attempts"] += 1
+                    job_incorrect += 1
+
+            for signal in concepts.values():
+                if job_id in signal["job_ids"]:
+                    signal["lecture_count"] += 1
+
+            totals["flashcards"] += len(cards)
+            totals["review_events"] += job_review_events
+            totals["due_flashcards"] += job_due
+            totals["quiz_attempts"] += job_attempts
+            totals["incorrect_quiz_attempts"] += job_incorrect
+            processed_jobs.append(job_id)
+        except (HTTPException, OSError, json.JSONDecodeError, TypeError, ValueError, KeyError) as exc:
+            skipped_jobs.append({
+                "job_id": job_id,
+                "reason": "learning_data_unavailable_or_invalid",
+                "detail": str(getattr(exc, "detail", exc))[:160],
+            })
+
+    ranked = sorted(
+        concepts.values(),
+        key=lambda item: (
+            -item["incorrect_quiz_attempts"],
+            -item["due_flashcards"],
+            -item["review_events"],
+            item["label"].casefold(),
+        ),
+    )[:max_concepts]
+    for item in ranked:
+        item["job_ids"] = sorted(item["job_ids"])
+        item["signal"] = (
+            "repeated_quiz_errors" if item["incorrect_quiz_attempts"] >= 2
+            else "quiz_error_recorded" if item["incorrect_quiz_attempts"] > 0
+            else "review_due" if item["due_flashcards"] > 0
+            else "practice_recorded" if item["review_events"] or item["quiz_attempts"]
+            else "no_recorded_practice"
+        )
+
+    return {
+        "status": "generated",
+        "scope": "learner_local_library",
+        "processed_lecture_count": len(processed_jobs),
+        "available_lecture_count": len(eligible),
+        "processed_job_ids": processed_jobs,
+        "skipped_lectures": skipped_jobs,
+        "summary": totals,
+        "concept_count": len(ranked),
+        "concepts": ranked,
+        "method": "observed_flashcard_reviews_and_quiz_attempts",
+        "cloud_processing": False,
+        "limitations": [
+            "Signals describe recorded review ratings and quiz attempts, not actual understanding or durable retention.",
+            "A concept's extracted label may be noisy; inspect its source lecture before drawing conclusions.",
+            "No mastery percentage, ability score, or causal diagnosis is inferred.",
+            "Only the most recently modified eligible local lecture folders up to max_jobs are considered.",
+            "Only the latest saved rating per flashcard is available; rating counts are not a complete event history.",
+        ],
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/study-plan")
 def get_adaptive_study_plan(
     job_id: str,
