@@ -33,6 +33,35 @@ type AskEvidence = {
   frame?: string | null;
 };
 
+type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; review?: { due: boolean; due_at: string | null; interval_days: number; repetitions: number; last_rating: number | null; }; };
+type QuizQuestion = { quiz_id: string; card_id: string; question: string; options: string[]; source_label: string; timestamp_seconds: number; evidence: string; };
+type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
+type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
+type TutorEvidence = { evidence_id: string; source: string; timestamp_seconds: number; text: string; frame?: string | null };
+type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
+type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
+type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
+
+type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
+type ResearchSection = { section_id: string; heading: string; heading_as_found: string; page_start: number; page_end: number; text: string; character_count: number; detection_method: string };
+type ResearchComparisonDocument = { document_id: string; filename: string; page_count: number; sections_detected: number; sections: Record<string, Array<{text:string;page_start:number;page_end:number;heading_as_found:string}>> };
+type ResearchEvidenceCompareItem = ResearchEvidenceItem & { document_id: string; filename: string };
+type ResearchEvidenceComparison = { documents: Array<{document_id:string;filename:string;page_count:number;evidence_count:number}>; categories: Record<string, ResearchEvidenceCompareItem[]>; document_count: number; evidence_count: number; limitations: string[] };
+type ResearchEvidenceItem = { text: string; section: string; heading_as_found: string; page_start: number; page_end: number; page_match_method: string; method: string };
+type ResearchEvidenceMatrix = { document_id: string; filename: string; matrix: Record<string, ResearchEvidenceItem[]>; evidence_count: number; method: string; cloud_processing: boolean; limitations: string[] };
+type ResearchDocument = { recognized_sections?: number; document_id: string; filename: string; file_size_bytes: number; sha256: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; extracted_characters: number; created_at: string; extraction_method: string; cloud_processing: boolean; limitations: string[] };
+type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
+type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
+
+type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
+
+type StudyPlan = {
+  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
+  scheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  unscheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
+};
+
 type JobStatus = {
   job_id: string;
   status: string;
@@ -76,6 +105,31 @@ export default function Home() {
   const [askStatus, setAskStatus] = useState("");
   const [studyGuide, setStudyGuide] = useState("");
   const [studyGuideModel, setStudyGuideModel] = useState("");
+  const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
+  const [revealedCards, setRevealedCards] = useState<string[]>([]);
+  const [reviewStates, setReviewStates] = useState<Record<string, Flashcard["review"]>>({});
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
+  const [quizSelections, setQuizSelections] = useState<Record<string, number>>({});
+  const [quizResults, setQuizResults] = useState<Record<string, QuizResult>>({});
+  const [studyPlan, setStudyPlan] = useState<StudyPlan | null>(null);
+  const [tutorQuestion, setTutorQuestion] = useState("");
+  const [tutorSessionId, setTutorSessionId] = useState("");
+  const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
+  const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
+  const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
+  const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
+  const [researchFile, setResearchFile] = useState<File | null>(null);
+  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);
+  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);
+  const [researchQuery, setResearchQuery] = useState("");
+  const [researchSearch, setResearchSearch] = useState(false);
+  const [researchLibraryQuery, setResearchLibraryQuery] = useState("");
+  const [researchLibraryResults, setResearchLibraryResults] = useState<Array<{document_id:string;filename:string;page_number:number;excerpt:string;match_count_on_page:number;evidence_location:string}>>([]);
+  const [researchLibrarySearched, setResearchLibrarySearched] = useState(false);
+  const [researchCompareIds, setResearchCompareIds] = useState<string[]>([]);
+  const [researchComparison, setResearchComparison] = useState<ResearchComparisonDocument[]>([]);
+  const [researchEvidenceComparison, setResearchEvidenceComparison] = useState<ResearchEvidenceComparison | null>(null);
+  const [researchEvidenceMatrix, setResearchEvidenceMatrix] = useState<ResearchEvidenceMatrix | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
@@ -96,12 +150,149 @@ export default function Home() {
     setSearchCount(null);
     setAskQuestion("");
     setAskEvidence([]);
+    setFlashcards([]);
+    setRevealedCards([]);
+    setReviewStates({});
+    setQuizQuestions([]);
+    setQuizSelections({});
+    setQuizResults({});
+    setStudyPlan(null);
+    setTutorQuestion("");
+    setTutorSessionId("");
+    setTutorMessages([]);
+    setTutorEvidence([]);
+    setKnowledgeGraph(null);
     setAskMessage("");
     setAskStatus("");
     setSearchQuery("");
     setError("");
     setNotice(next ? "Ready to process locally. Nothing is sent to a cloud service." : "Your files stay on this computer's local AI engine.");
   }
+
+  async function searchResearchLibrary() {
+    const query = researchLibraryQuery.trim();
+    if (query.length < 2) return;
+    setBusy("research-search");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/search?q=${encodeURIComponent(query)}&max_results=50`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchLibraryResults(Array.isArray(data.results) ? data.results : []);
+      setResearchLibrarySearched(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not search the research library.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadResearchLibrary() {
+    setBusy("research-list");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/documents`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchDocuments(Array.isArray(data.documents) ? data.documents : []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the research library.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function uploadResearchDocument() {
+    if (!researchFile) return;
+    setBusy("research-upload");
+    setError("");
+    try {
+      const body = new FormData();
+      body.append("file", researchFile);
+      const response = await fetch(`${API}/api/v1/research/documents`, { method: "POST", body });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as ResearchDocument;
+      setResearchFile(null);
+      setNotice(`Indexed ${data.filename}: ${data.searchable_pages}/${data.page_count} pages contain extractable text.`);
+      const listResponse = await fetch(`${API}/api/v1/research/documents`);
+      if (listResponse.ok) {
+        const list = await listResponse.json();
+        setResearchDocuments(Array.isArray(list.documents) ? list.documents : []);
+      }
+      await openResearchDocument(data.document_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not index this PDF.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function toggleResearchCompare(documentId: string, checked: boolean) {
+    setResearchCompareIds((current) => checked
+      ? current.length < 10 ? [...current, documentId] : current
+      : current.filter((id) => id !== documentId));
+    setResearchComparison([]);
+    setResearchEvidenceComparison(null);
+  }
+
+  async function compareResearchPapers() {
+    if (researchCompareIds.length < 2) return;
+    setBusy("research-compare");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/compare?document_ids=${encodeURIComponent(researchCompareIds.join(","))}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchComparison(Array.isArray(data.documents) ? data.documents : []);
+      setNotice("Paper sections aligned. Review each excerpt and page in its original PDF; no scientific synthesis was generated.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not compare the selected papers.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function compareResearchEvidence() {
+    if (researchCompareIds.length < 2) return;
+    setBusy("research-evidence-compare");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/evidence-compare?document_ids=${encodeURIComponent(researchCompareIds.join(","))}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as ResearchEvidenceComparison;
+      setResearchEvidenceComparison(data);
+      setNotice(`Aligned ${data.evidence_count} extracted evidence snippets across ${data.document_count} papers. Verify each original source; no pooled scientific conclusion was generated.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not compare evidence across the selected papers.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function openResearchDocument(documentId: string) {
+    setBusy("research-open");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research/documents/${documentId}`);
+      if (!response.ok) throw new Error(await readError(response));
+      const documentData = await response.json() as ResearchDocumentContent;
+      setSelectedResearch(documentData);
+      setResearchQuery("");
+      setResearchSearch(false);
+      setResearchEvidenceMatrix(null);
+      const matrixResponse = await fetch(`${API}/api/v1/research/evidence-matrix/${documentId}`);
+      if (matrixResponse.ok) setResearchEvidenceMatrix(await matrixResponse.json() as ResearchEvidenceMatrix);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open this research document.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const researchMatches = selectedResearch?.pages.flatMap((page) => {
+    if (!researchQuery.trim() || !page.text.toLocaleLowerCase().includes(researchQuery.trim().toLocaleLowerCase())) return [];
+    return [{ ...page, excerpt: page.text }];
+  }) || [];
 
   async function upload() {
     if (!file) return;
@@ -221,6 +412,172 @@ export default function Home() {
     URL.revokeObjectURL(url);
   }
 
+  async function generateFlashcards() {
+    if (!job) return;
+    setBusy("flashcards");
+    setError("");
+    setFlashcards([]);
+    setRevealedCards([]);
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/flashcards/review`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      const cards = Array.isArray(data.all_cards) ? data.all_cards.slice(0, 40) : [];
+      setFlashcards(cards);
+      setReviewStates(Object.fromEntries(cards.map((card: Flashcard) => [card.card_id, card.review])));
+      setNotice(data.card_count ? `${data.card_count} source-linked flashcards · ${data.due_count} due for review.` : "Not enough processed text to create flashcards yet.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate flashcards.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function rateFlashcard(cardId: string, rating: number) {
+    if (!job) return;
+    setBusy("flashcard-review");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/flashcards/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ card_id: cardId, rating }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setReviewStates((current) => ({ ...current, [cardId]: { ...data.review, due: false } }));
+      setNotice(`Review saved locally. Next review: ${new Date(data.review.due_at).toLocaleString()}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save flashcard review.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function toggleFlashcard(cardId: string) {
+    setRevealedCards((current) => current.includes(cardId)
+      ? current.filter((id) => id !== cardId)
+      : [...current, cardId]);
+  }
+
+  async function generateStudyPlan() {
+    if (!job) return;
+    setBusy("study-plan");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/study-plan?days=7&minutes_per_day=30`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setStudyPlan(data);
+      setNotice("Your 7-day learning plan has been adapted to due reviews and actual quiz mistakes.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the study plan.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function generateQuiz() {
+    if (!job) return;
+    setBusy("quiz");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/quiz?limit=20`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      const questions = Array.isArray(data.questions) ? data.questions : [];
+      setQuizQuestions(questions);
+      setQuizSelections({});
+      setQuizResults({});
+      setNotice(questions.length
+        ? `${questions.length} source-grounded quiz questions created locally.`
+        : "Not enough distinct extracted terms to build a quiz. Add more transcript or slide text.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate the lecture quiz.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function submitQuizAnswer(question: QuizQuestion) {
+    if (!job || quizSelections[question.quiz_id] === undefined) return;
+    setBusy(`quiz-${question.quiz_id}`);
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/quiz/attempts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quiz_id: question.quiz_id, selected_option_index: quizSelections[question.quiz_id] }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setQuizResults((current) => ({ ...current, [question.quiz_id]: data }));
+      setNotice(data.is_correct ? "Correct. Your answer is supported by the lecture evidence." : "Answer checked. Review the correct term and its source evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not check the quiz answer.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function buildKnowledgeGraph() {
+    if (!job) return;
+    setBusy("knowledge-graph");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/knowledge-graph?max_concepts=60`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setKnowledgeGraph(data);
+      setNotice(`Knowledge graph created: ${data.concept_count} concepts and ${data.relationship_count} co-mentions.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the knowledge graph.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadLearningAnalytics() {
+    setBusy("learning-analytics");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/learning-analytics?max_jobs=50&max_concepts=100`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setLearningAnalytics(data);
+      setNotice(`Learning analytics refreshed across ${data.processed_lecture_count} local lectures.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load learning analytics.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function askPersonalTutor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!job || !tutorQuestion.trim()) return;
+    setBusy("tutor");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/tutor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: tutorQuestion.trim(), session_id: tutorSessionId || undefined }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setTutorSessionId(data.session_id);
+      setTutorMessages(data.history || []);
+      setTutorEvidence(data.evidence || []);
+      setTutorQuestion("");
+      setNotice("Personal Tutor answered using local Ollama and lecture evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Personal Tutor could not answer.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askLecture(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !askQuestion.trim()) return;
@@ -321,6 +678,95 @@ export default function Home() {
         </div>
       </section>
 
+      <section className="workspace research-section" id="research-library">
+        <div className="section-heading"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h2>Build your paper library</h2></div><span className="step-label">PDF · LOCAL INDEX</span></div>
+        <div className="panel research-panel">
+          <div className="timeline-head"><div><h3>Research Library</h3><p>Upload scientific PDFs, preserve page provenance, and search extracted text.</p></div><button type="button" disabled={!!busy} onClick={loadResearchLibrary}>{busy === "research-list" ? "Loading…" : "Refresh library"}</button></div>
+          <div className="research-upload-row">
+            <label className="research-file-picker"><span>＋</span><input type="file" accept=".pdf,application/pdf" onChange={(event) => setResearchFile(event.target.files?.[0] || null)} /><b>{researchFile ? researchFile.name : "Choose a research PDF"}</b><small>{researchFile ? `${(researchFile.size / (1024 * 1024)).toFixed(1)} MB selected` : "PDF only · maximum 50 MB by default"}</small></label>
+            <button type="button" className="primary-button" disabled={!researchFile || !!busy} onClick={uploadResearchDocument}>{busy === "research-upload" ? "Indexing…" : "Upload & index PDF"} ↗</button>
+          </div>
+          <form className="lecture-search research-global-search" onSubmit={(event) => { event.preventDefault(); searchResearchLibrary(); }}>
+            <input aria-label="Search all research PDFs" value={researchLibraryQuery} onChange={(event) => { setResearchLibraryQuery(event.target.value); setResearchLibrarySearched(false); }} placeholder="Search across every indexed paper…" maxLength={120} />
+            <button type="submit" disabled={researchLibraryQuery.trim().length < 2 || !!busy}>{busy === "research-search" ? "Searching…" : "Search library"}</button>
+          </form>
+          {researchLibrarySearched && <div className="research-global-results">
+            <div className="research-list-heading"><b>LIBRARY SEARCH RESULTS</b><span>{researchLibraryResults.length} matching pages</span></div>
+            {researchLibraryResults.length ? researchLibraryResults.map((result, index) => <button type="button" className="research-global-result" key={`${result.document_id}-${result.page_number}-${index}`} onClick={() => openResearchDocument(result.document_id)}>
+              <b>{result.filename} · Page {result.page_number}</b><span>{result.excerpt}</span><small>{result.match_count_on_page} match(es) on this page · {result.evidence_location}</small>
+            </button>) : <p className="search-empty">No literal matches found. Try a shorter term or confirm that the PDF contains extractable text.</p>}
+          </div>}
+          <div className="research-library-list">
+            <div className="research-list-heading"><b>LOCAL DOCUMENTS</b><span>{researchDocuments.length} indexed</span></div>
+            {researchDocuments.length > 0 && <div className="research-compare-toolbar">
+              <span>{researchCompareIds.length}/10 papers selected (choose at least 2)</span>
+              <button type="button" disabled={researchCompareIds.length < 2 || !!busy} onClick={compareResearchPapers}>{busy === "research-compare" ? "Comparing…" : "Compare sections"}</button>
+              <button type="button" disabled={researchCompareIds.length < 2 || !!busy} onClick={compareResearchEvidence}>{busy === "research-evidence-compare" ? "Aligning evidence…" : "Compare evidence matrix"}</button>
+            </div>}
+            {researchDocuments.length ? researchDocuments.map((document) => <div className="research-document-row" key={document.document_id}>
+              <label className="research-compare-check"><input type="checkbox" checked={researchCompareIds.includes(document.document_id)} onChange={(event) => toggleResearchCompare(document.document_id, event.target.checked)} disabled={!!busy || (!researchCompareIds.includes(document.document_id) && researchCompareIds.length >= 10)} /><span>Compare</span></label>
+              <button type="button" className={selectedResearch?.metadata.document_id === document.document_id ? "research-document selected" : "research-document"} onClick={() => openResearchDocument(document.document_id)} disabled={!!busy}>
+                <span className="research-pdf-icon">PDF</span><span className="research-document-name"><b>{document.filename}</b><small>{document.page_count} pages · {document.searchable_pages} searchable · {document.scanned_or_empty_pages} no-text</small></span><span className="research-document-arrow">↗</span>
+              </button>
+            </div>) : <p className="search-empty">No PDFs indexed yet. Upload a paper to start your local research library.</p>}
+            {researchComparison.length > 0 && <div className="research-comparison">
+              <div className="research-list-heading"><b>SECTION-BY-SECTION ALIGNMENT</b><span>{researchComparison.length} papers</span></div>
+              {researchComparison.map((paper) => <article className="research-comparison-paper" key={paper.document_id}>
+                <h4>{paper.filename}</h4>
+                {Object.entries(paper.sections).length ? Object.entries(paper.sections).map(([heading, excerpts]) => <section key={heading}><b>{heading}</b>{excerpts.map((excerpt, index) => <p key={index}>{excerpt.text || "No text captured."}<small>Pages {excerpt.page_start}{excerpt.page_end !== excerpt.page_start ? `–${excerpt.page_end}` : ""}</small></p>)}</section>) : <p>No supported section headings were detected.</p>}
+              </article>)}
+              <p className="search-footnote">This aligns detected section text only. It does not evaluate study quality, resolve conflicting findings, or establish scientific consensus.</p>
+            </div>}
+          </div>
+          {researchEvidenceComparison && <div className="research-evidence-comparison">
+            <div className="research-list-heading"><b>CROSS-PAPER EVIDENCE MATRIX</b><span>{researchEvidenceComparison.evidence_count} snippets · {researchEvidenceComparison.document_count} papers</span></div>
+            {Object.entries(researchEvidenceComparison.categories).map(([category, items]) => <section className="research-evidence-comparison-category" key={category}>
+              <h4>{category.replaceAll("_", " ")}</h4>
+              {items.map((item, index) => <article key={`${item.document_id}-${category}-${index}`}>
+                <p>{item.text}</p>
+                <small>{item.filename} · {item.section} · {item.page_match_method === "exact_normalized_text_match" ? "exact page" : "section range"} {item.page_start}{item.page_end !== item.page_start ? `–${item.page_end}` : ""}</small>
+              </article>)}
+            </section>)}
+            <ul className="kg-limitations">{researchEvidenceComparison.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </div>}
+          {selectedResearch && <section className="research-reader">
+            <div className="timeline-head"><div><h3>{selectedResearch.metadata.filename}</h3><p>{selectedResearch.metadata.page_count} pages · SHA-256: {selectedResearch.metadata.sha256.slice(0, 16)}…</p></div><span className="step-label">PAGE-LEVEL EVIDENCE</span></div>
+            <form className="lecture-search" onSubmit={(event) => { event.preventDefault(); setResearchSearch(true); }}>
+              <input aria-label="Search within this PDF" value={researchQuery} onChange={(event) => { setResearchQuery(event.target.value); setResearchSearch(false); }} placeholder="Find a term in this paper…" maxLength={200} />
+              <button type="submit" disabled={!researchQuery.trim()}>Search PDF</button>
+            </form>
+            {researchSearch && <p className="search-summary">{researchMatches.length} page{researchMatches.length === 1 ? "" : "s"} contain this exact text.</p>}
+            {!researchSearch && researchEvidenceMatrix && <div className="research-evidence-matrix">
+              <div className="research-list-heading"><b>RESEARCH EVIDENCE MATRIX</b><span>{researchEvidenceMatrix.evidence_count} extracted evidence snippets · local</span></div>
+              {Object.entries(researchEvidenceMatrix.matrix).length ? <div className="research-matrix-grid">
+                {Object.entries(researchEvidenceMatrix.matrix).map(([field, items]) => <article className="research-matrix-card" key={field}>
+                  <h4>{field.replaceAll("_", " ")}</h4>
+                  {items.map((item, index) => <div className="research-matrix-evidence" key={index}>
+                    <p>{item.text}</p>
+                    <small>{item.section} · {item.page_match_method === "exact_normalized_text_match" ? "exact page" : "section range"} {item.page_start}{item.page_end !== item.page_start ? `–${item.page_end}` : ""}</small>
+                  </div>)}
+                </article>)}
+              </div> : <p className="search-empty">No sentences matched the current evidence-field keywords. This does not mean the paper lacks these details.</p>}
+              <ul className="kg-limitations">{researchEvidenceMatrix.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </div>}
+            {!researchSearch && selectedResearch.sections?.length > 0 && <div className="research-sections">
+              <div className="research-list-heading"><b>DETECTED PAPER SECTIONS</b><span>{selectedResearch.sections.length} headings · heuristic</span></div>
+              {selectedResearch.sections.map((section) => <article className="research-section-card" key={section.section_id}>
+                <div><b>{section.heading}</b><span>Pages {section.page_start}{section.page_end !== section.page_start ? `–${section.page_end}` : ""}</span></div>
+                {section.text ? <p>{section.text}</p> : <small>No text captured under this heading.</small>}
+              </article>)}
+            </div>}
+            <div className="research-page-list">{(researchSearch ? researchMatches : selectedResearch.pages).map((page) => <article className="research-page" key={page.page_number}>
+              <div><b>PAGE {page.page_number}</b><span>{page.extraction_status === "text_extracted" ? `${page.character_count.toLocaleString()} characters` : "No extractable text"}</span></div>
+              {page.text ? <p>{page.text}</p> : <p className="research-no-text">No text was extracted from this page. It may be scanned or image-only; OCR is not yet enabled.</p>}
+              {page.text_truncated && <small className="research-truncated">Text was truncated by the configured extraction limit.</small>}
+            </article>)}</div>
+            <ul className="kg-limitations">{selectedResearch.metadata.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </section>}
+          <p className="search-footnote">Files are stored by the local AI engine. Extraction is text-only; OCR, semantic search, DOI metadata and automatic citation formatting are not yet included.</p>
+        </div>
+      </section>
+
       <section className="workspace results-section">
         <div className="section-heading"><div><div className="eyebrow">YOUR KNOWLEDGE TIMELINE</div><h2>Explore the lecture</h2></div><span className="step-label">02 / UNDERSTAND</span></div>
         <div className="results-grid">
@@ -378,17 +824,138 @@ export default function Home() {
           {askEvidence.length > 0 && <div className="event-list search-results">{askEvidence.map((item) => <button className="event-row" key={item.result_id} onClick={() => seek(item.timestamp_seconds)}>
             <span className="event-time">{timecode(item.timestamp_seconds)}</span><span className={item.source === "transcript" ? "event-type speech" : "event-type slide"}>{item.source === "transcript" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{item.text}<small className="matched-terms">Matched: {item.matched_terms.join(", ")}</small></span><span className="event-arrow">↗</span>
           </button>)}</div>}
+          <section className="tutor-workspace">
+            <div className="timeline-head"><div><h3>Personal Tutor</h3><p>Multi-turn tutoring grounded in this lecture, using your local Ollama model.</p></div><span className="step-label">LOCAL MODEL</span></div>
+            {tutorMessages.length > 0 && <div className="tutor-messages">{tutorMessages.map((message, index) => <article className={message.role === "user" ? "tutor-message user" : "tutor-message assistant"} key={index}><b>{message.role === "user" ? "YOU" : "TUTOR"}</b><p>{message.content}</p></article>)}</div>}
+            <form className="lecture-search" onSubmit={askPersonalTutor}>
+              <input aria-label="Ask the personal tutor" value={tutorQuestion} onChange={(e) => setTutorQuestion(e.target.value)} placeholder="Ask a follow-up about this lecture…" maxLength={1000} />
+              <button type="submit" disabled={!tutorQuestion.trim() || !!busy}>{busy === "tutor" ? "Thinking locally…" : "Ask tutor"}</button>
+            </form>
+            {tutorEvidence.length > 0 && <div className="tutor-evidence"><b>SUPPORTING LECTURE MOMENTS</b>{tutorEvidence.map((item) => <button type="button" key={item.evidence_id} onClick={() => seek(item.timestamp_seconds)}><span>{item.evidence_id} · {timecode(item.timestamp_seconds)} · {item.source}</span><small>{item.text}</small></button>)}</div>}
+            <p className="search-footnote">Requires Ollama running locally and AI_STUDENT_LLM_PROVIDER=ollama with OLLAMA_MODEL set. No cloud model is called. Answers may misinterpret transcript/OCR; verify important claims against the source.</p>
+          </section>
+          <section className="knowledge-graph-workspace">
+            <div className="timeline-head"><div><h3>Lecture Knowledge Graph</h3><p>Extracted concepts and their co-occurrence in the same source segment.</p></div><button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={buildKnowledgeGraph}>{busy === "knowledge-graph" ? "Mapping concepts…" : knowledgeGraph ? "Refresh graph" : "Build knowledge graph"}</button></div>
+            {knowledgeGraph && <>
+              <div className="kg-metrics"><span><b>{knowledgeGraph.concept_count}</b> concepts</span><span><b>{knowledgeGraph.relationship_count}</b> co-mentions</span></div>
+              <div className="kg-node-list">{knowledgeGraph.nodes.map((node) => <article className="kg-node" key={node.id}><div><b>{node.label}</b><small>{node.mentions} extracted mention{node.mentions === 1 ? "" : "s"} · {node.sources.join(" + ")}</small></div>{node.evidence[0] && <button type="button" onClick={() => seek(node.evidence[0].timestamp_seconds)}>{timecode(node.evidence[0].timestamp_seconds)} ↗</button>}</article>)}</div>
+              {knowledgeGraph.edges.length > 0 && <div className="kg-edge-list"><b>CO-MENTION RELATIONSHIPS</b>{knowledgeGraph.edges.slice(0, 30).map((edge) => {
+                const left = knowledgeGraph.nodes.find((node) => node.id === edge.source)?.label || edge.source;
+                const right = knowledgeGraph.nodes.find((node) => node.id === edge.target)?.label || edge.target;
+                return <button type="button" key={edge.id} onClick={() => edge.evidence[0] && seek(edge.evidence[0].timestamp_seconds)}><span>{left} <i>↔</i> {right}</span><small>{edge.weight} shared source segment{edge.weight === 1 ? "" : "s"} · {edge.evidence[0] ? timecode(edge.evidence[0].timestamp_seconds) : ""}</small></button>;
+              })}</div>}
+              <ul className="kg-limitations">{knowledgeGraph.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </>}
+          </section>
           <div className="search-footnote">This first version retrieves keyword-matched evidence; it does not yet compose a semantic answer. If no supporting text is found, it says so rather than guessing.</div>
           <div className="study-guide-actions">
             <div><b>AI-generated study guide</b><p>Uses an optional local Ollama model. Nothing is sent to a cloud AI provider.</p></div>
             <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyGuide}>{busy === "study-guide" ? "Generating locally…" : "Generate study guide"}</button>
           </div>
+          <div className="study-guide-actions">
+            <div><b>Active recall flashcards</b><p>Build local cloze cards from transcript and slide text, with timestamps and source evidence.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateFlashcards}>{busy === "flashcards" ? "Creating cards…" : "Create flashcards"}</button>
+          </div>
+          {flashcards.length > 0 && <div className="study-guide-output">
+            <div className="study-guide-toolbar"><span>{flashcards.length} EXTRACTIVE CARDS · LOCAL ONLY</span><span>Tap a card to reveal its answer</span></div>
+            <div className="event-list">{flashcards.map((card) => {
+              const revealed = revealedCards.includes(card.card_id);
+              const review = reviewStates[card.card_id];
+              return <div className="event-row" key={card.card_id}>
+                <span className="event-time">{timecode(card.timestamp_seconds)}</span>
+                <button className="event-text flashcard-face" type="button" onClick={() => toggleFlashcard(card.card_id)}>{revealed ? card.answer : card.question}<small className="matched-terms">{card.source_label} · {revealed ? card.evidence : "Reveal answer"}</small></button>
+                <span className="event-arrow">{revealed ? "↻" : "＋"}</span>
+                {revealed && <span className="flashcard-ratings" aria-label="Rate recall">
+                  {[[0, "Again"], [1, "Hard"], [2, "Good"], [3, "Easy"]].map(([rating, label]) => <button type="button" key={rating} disabled={!!busy} onClick={() => rateFlashcard(card.card_id, Number(rating))}>{label}</button>)}
+                  {review?.due_at && <small>Next: {new Date(review.due_at).toLocaleDateString()}</small>}
+                </span>}
+              </div>;
+            })}</div>
+            <p>Cards are mechanically extracted, not AI-validated. Check the source moment before relying on each answer.</p>
+          </div>}
+          <div className="study-guide-actions">
+            <div><b>Lecture quiz</b><p>Create multiple-choice questions using other extracted lecture terms as distractors. Answers are checked locally against source evidence.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateQuiz}>{busy === "quiz" ? "Building quiz…" : "Create quiz"}</button>
+          </div>
+          {quizQuestions.length > 0 && <div className="study-guide-output quiz-output">
+            <div className="study-guide-toolbar"><span>{quizQuestions.length} QUESTIONS · LOCAL ONLY</span><span>Choose an answer, then check it</span></div>
+            {quizQuestions.map((question, index) => {
+              const result = quizResults[question.quiz_id];
+              const selected = quizSelections[question.quiz_id];
+              return <section className="quiz-question" key={question.quiz_id}>
+                <div className="quiz-question-heading"><span>QUESTION {String(index + 1).padStart(2, "0")}</span><small>{timecode(question.timestamp_seconds)} · {question.source_label}</small></div>
+                <h4>{question.question}</h4>
+                <div className="quiz-options">{question.options.map((option, optionIndex) => <button
+                  type="button"
+                  key={optionIndex}
+                  className={selected === optionIndex ? "quiz-option selected" : "quiz-option"}
+                  disabled={!!result || !!busy}
+                  aria-pressed={selected === optionIndex}
+                  onClick={() => setQuizSelections((current) => ({ ...current, [question.quiz_id]: optionIndex }))}
+                >{String.fromCharCode(65 + optionIndex)}. {option}</button>)}</div>
+                {result ? <div className={result.is_correct ? "quiz-feedback correct" : "quiz-feedback incorrect"}>
+                  <b>{result.is_correct ? "Correct" : `Correct answer: ${result.correct_answer}`}</b>
+                  <p>{result.evidence}</p>
+                  <button type="button" onClick={() => seek(result.timestamp_seconds)}>↗ Review source moment</button>
+                </div> : <button className="quiz-check-button" type="button" disabled={selected === undefined || !!busy} onClick={() => submitQuizAnswer(question)}>{busy === `quiz-${question.quiz_id}` ? "Checking…" : "Check answer"}</button>}
+              </section>;
+            })}
+            <p>Distractors are other terms extracted from the same lecture. This is a practice aid, not a validated examination.</p>
+          </div>}
+          <div className="study-guide-actions">
+            <div><b>Adaptive 7-day study plan</b><p>Prioritizes due flashcards, then missed quiz questions, then new material. Uses a 30-minute daily budget.</p></div>
+            <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyPlan}>{busy === "study-plan" ? "Planning…" : "Build my study plan"}</button>
+          </div>
+          {studyPlan && <div className="study-guide-output plan-output">
+            <div className="study-guide-toolbar"><span>YOUR NEXT 7 DAYS · LOCAL ONLY</span><span>30 MINUTES / DAY</span></div>
+            <div className="plan-metrics">
+              <div><strong>{studyPlan.progress.due_flashcards}</strong><small>Due reviews</small></div>
+              <div><strong>{studyPlan.progress.missed_quiz_questions}</strong><small>Missed questions</small></div>
+              <div><strong>{studyPlan.progress.new_flashcards}</strong><small>New cards</small></div>
+            </div>
+            <div className="plan-days">{studyPlan.days.map((day) => <section className="plan-day" key={day.date}>
+              <div className="plan-day-head"><b>DAY {day.day_number}</b><span>{new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span><small>{day.estimated_minutes}/{day.capacity_minutes} min</small></div>
+              {day.tasks.length ? day.tasks.map((task, index) => <div className="plan-task" key={`${day.date}-${task.kind}-${index}`}>
+                <span className="plan-task-dot" />
+                <span>{task.title}<small>{task.item_count} items</small></span>
+                <b>{task.estimated_minutes}m</b>
+              </div>) : <p className="plan-rest">No tasks scheduled. Use this as a catch-up or rest day.</p>}
+            </section>)}</div>
+            {(studyPlan.unscheduled.due_flashcards + studyPlan.unscheduled.quiz_retries + studyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks exceed this week's available study time. They remain unscheduled rather than being squeezed into an overloaded day.</p>}
+            <p>This is a transparent heuristic plan, not a validated mastery prediction. It adapts only to saved review ratings and quiz attempts.</p>
+          </div>}
           {studyGuide && <div className="study-guide-output">
             <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
             <pre>{studyGuide}</pre>
             <p>AI-generated from transcript/OCR evidence. Check all citations and scientific claims against the original lecture.</p>
           </div>}
         </div>}
+        <section className="panel learner-analytics-panel">
+          <div className="timeline-head">
+            <div><h3>My Learning Intelligence</h3><p>Observed review and quiz signals aggregated across your local lecture library.</p></div>
+            <button type="button" disabled={!!busy} onClick={loadLearningAnalytics}>{busy === "learning-analytics" ? "Analyzing…" : learningAnalytics ? "Refresh analytics" : "Analyze my learning"}</button>
+          </div>
+          {learningAnalytics ? <>
+            <div className="plan-metrics analytics-metrics">
+              <div><strong>{learningAnalytics.processed_lecture_count}</strong><small>Lectures analyzed</small></div>
+              <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
+              <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts}</strong><small>Incorrect attempts</small></div>
+            </div>
+            <div className="kg-metrics">
+              <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
+              <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
+              <span><b>{learningAnalytics.summary.quiz_attempts}</b> quiz attempts</span>
+              <span><b>{learningAnalytics.concepts.length}</b> concepts shown</span>
+            </div>
+            {learningAnalytics.concepts.length ? <div className="analytics-concept-list">{learningAnalytics.concepts.map((concept) => <article className="analytics-concept" key={concept.concept_id}>
+              <div><b>{concept.label}</b><small>{concept.lecture_count} lecture{concept.lecture_count === 1 ? "" : "s"} · {concept.flashcard_count} cards · {concept.review_events} review records</small></div>
+              <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts}</strong><small>incorrect</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
+              <span className={concept.signal === "repeated_quiz_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
+            </article>)}</div> : <p className="search-empty">No concept-level learning activity is available yet. Process lectures and complete reviews or quizzes first.</p>}
+            {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
+            <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </> : <p className="search-footnote">This analyzes local saved progress only. Select Analyze my learning to aggregate signals across lectures.</p>}
+        </section>
         {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
       </section>

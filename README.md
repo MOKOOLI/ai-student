@@ -31,19 +31,47 @@
 
 Python FastAPI service in `services/ai-engine`:
 - Local video ingestion and FFmpeg audio extraction
+- Local research PDF ingestion with page-numbered text extraction, SHA-256 integrity metadata, explicit scanned-page detection, heuristic paper-section detection and cross-document literal search (no cloud OCR)
 - Optional local Whisper transcription
 - Key-frame extraction
 - Optional Tesseract OCR
 - Combined speech/slide timeline with source provenance
+- Source-grounded extractive flashcards
+- Local spaced-repetition review queue with persistent Again/Hard/Good/Easy scheduling
+- Adaptive 7-day study plan based on due reviews and recorded quiz mistakes
+- Multi-turn Personal Tutor API using keyword-ranked lecture evidence and an explicitly configured loopback-only Ollama model
 
 ### Web application
 
 Next.js App Router frontend:
 - Video upload and local preview
-- Processing status
-- Local transcription, key-frame and OCR actions
-- Timestamped timeline that seeks the local video preview
+- Processing status and local transcription, key-frame and OCR actions
+- Timestamped speech/slide timeline and literal lecture search
+- Ask My Lecture evidence retrieval with source timestamps
+- Optional local Ollama study-guide generation
+- Source-grounded flashcards with persistent spaced repetition
+- Local multiple-choice quizzes with evidence-backed answer checking
+- Adaptive 7-day study plan using actual review and quiz history
+- Multi-turn Personal Tutor chat with timestamped supporting excerpts and locally persisted session history
+- Interactive lecture Knowledge Graph with clickable concept evidence and explicit non-causal relationship semantics
+- Local Research Assistant foundation: upload/list/read PDF documents via `/api/v1/research/documents`, with page-level provenance and explicit extraction limitations
+- Research evidence matrix: keyword-triggered sentence evidence grouped into study-design, population, intervention, comparator, outcomes, results and limitations fields, with section/page provenance and visible heuristic caveats
+- Cross-paper evidence matrix: align independently extracted evidence snippets by study field across 2–10 PDFs, retaining each document and page reference without pooling effects or synthesizing conclusions
+- Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
+- Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
 
+## Research PDF API
+
+- `POST /api/v1/research/documents` — upload a PDF for local text extraction.
+- `GET /api/v1/research/documents` — list indexed PDFs and metadata.
+- `GET /api/v1/research/documents/{document_id}` — retrieve page-numbered text and heuristically detected paper sections.
+- `GET /api/v1/research/search?q=term&max_results=20` — literal case-insensitive search across indexed PDFs with page-level snippets.
+- `GET /api/v1/research/compare?document_ids=id1,id2` — align detected Abstract/Methods/Results/Discussion/Conclusion/Limitations sections across 2–10 indexed PDFs, preserving page references; no scientific synthesis or quality scoring.
+- `GET /api/v1/research/evidence-matrix/{document_id}` — group keyword-triggered sentence excerpts into study-design, population, intervention, comparator, outcomes, results and limitations fields, preserving section provenance and matching exact PDF pages when text permits (otherwise a section-range fallback); no inferred missing fields or validated annotations.
+- `GET /api/v1/research/evidence-compare?document_ids=id1,id2` — align extracted evidence snippets by field across 2–10 PDFs, preserving filename, section and page provenance; does not pool effects, rank studies or synthesize scientific conclusions.
+- Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
+- Common standalone headings (Abstract, Introduction, Methods, Results, Discussion, Conclusion, Limitations and References) are detected heuristically. This can miss nonstandard layouts and is not a validated document parser.
+- Search is literal substring matching, not semantic retrieval. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
 ## Run locally
 
 Requirements: Windows 11, Python 3.11+, Node.js 20+, and FFmpeg available on PATH.

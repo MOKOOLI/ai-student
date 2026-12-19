@@ -28,16 +28,25 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [ ] Search across multiple learner sources and sessions
 
 ## Milestone 4 — Active learning
-- [ ] Personal Tutor with multi-turn, source-grounded dialogue
-- [ ] AI Examiner with generated quizzes and feedback
-- [ ] Flashcards
-- [ ] Spaced repetition and Memory Coach
+- [x] First Personal Tutor with multi-turn, keyword-retrieved source-grounded dialogue and local Ollama (API tests pass; local end-to-end run pending)
+- [x] First transparent adaptive 7-day study planner using due reviews and actual quiz mistakes (API tests pass; local end-to-end run pending)
+- [ ] AI Examiner with semantically generated quizzes, explanations and adaptive feedback
+- [x] First deterministic, source-grounded multiple-choice quiz engine with local answer checking (API tests pass; local end-to-end run pending)
+- [x] Source-grounded extractive flashcards with evidence and timestamps (API tests pass; local end-to-end run pending)
+- [x] Local spaced-repetition scheduling with persistent per-lecture review state (API tests pass; local end-to-end run pending)
+- [ ] Memory Coach with learner-level review analytics and mastery tracking
+- [x] First learner-wide review and quiz activity analytics API with per-concept provenance (mastery tracking intentionally not claimed)
 
 ## Milestone 5 — Research and documents
-- [ ] PDF, DOCX and PPTX ingestion
-- [ ] Research Assistant
-- [ ] Citation and evidence tracking for external research sources
-- [ ] Knowledge Graph
+- [x] PDF ingestion with page-level text provenance, integrity metadata, section detection and scanned-page reporting (OCR not included)
+- [ ] DOCX and PPTX ingestion
+- [x] Research PDF foundation: local upload, listing, page reader, literal cross-document search and section alignment
+- [x] Per-paper evidence matrix with transparent keyword extraction and exact-page matching where possible
+- [x] Cross-paper evidence alignment across 2–10 PDFs, retaining document/section/page provenance and explicitly avoiding pooled conclusions (new API/UI tests submitted to CI)
+- [ ] Research Assistant with semantic retrieval and scientifically validated extraction
+- [ ] DOI/metadata enrichment and citation tracking for external research sources
+- [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
+- [x] Learner-wide local Knowledge Graph merging normalized concepts across lectures with per-document evidence provenance (API tests authored; UI integration and on-device verification pending)
 
 ## Milestone 6 — Complete learning suite
 - [ ] Problem Solver
@@ -56,6 +65,9 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 
 ## Current verification blockers
 - The repository contains implementation code for the first video-learning workflow, but this is not proof that it has run successfully on the owner's Windows laptop.
+- Personal Tutor retrieval is keyword-based rather than semantic; local Ollama must be configured and tested on-device.
+- Knowledge Graph now aggregates exact-label concepts across local lectures and preserves per-lecture evidence. It aggregates only within-lecture co-mention edges; it does not infer synonyms, translations, semantic, causal, or hierarchical relationships.
+- The learner-wide graph is currently an API capability; the web UI still needs a library-level view and cross-lecture navigation.
 - Whisper, Tesseract OCR and Ollama require local dependencies/models; each must be verified separately.
 - The owner's machine has 16 GB RAM and an NVIDIA Quadro P620. The current Whisper endpoint explicitly uses CPU int8; do not assume GPU acceleration.
 - Do not install large models or additional runtimes until checking what is already installed and available disk space.
