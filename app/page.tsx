@@ -113,7 +113,8 @@ export default function Home() {
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
   const [researchFile, setResearchFile] = useState<File | null>(null);
-  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);\n  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);
+  const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);
+  const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);
   const [researchQuery, setResearchQuery] = useState("");
   const [researchSearch, setResearchSearch] = useState(false);
   const [researchLibraryQuery, setResearchLibraryQuery] = useState("");
