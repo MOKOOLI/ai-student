@@ -984,6 +984,101 @@ class FlashcardReviewRequest(BaseModel):
     rating: int = Field(ge=0, le=3)
 
 
+class QuizAttemptRequest(BaseModel):
+    quiz_id: str = Field(min_length=1, max_length=80)
+    selected_option_index: int = Field(ge=0, le=3)
+
+
+def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
+    cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+    unique_answers = sorted({str(card["answer"]).strip() for card in cards if str(card["answer"]).strip()}, key=str.casefold)
+    quiz: list[dict[str, Any]] = []
+    for card in cards:
+        correct = str(card["answer"]).strip()
+        distractors = [item for item in unique_answers if item.casefold() != correct.casefold()]
+        distractors.sort(key=lambda item: hashlib.sha1(f"{card['card_id']}|{item.casefold()}".encode("utf-8")).hexdigest())
+        options = [correct, *distractors[:3]]
+        if len(options) < 2:
+            continue
+        options.sort(key=lambda item: hashlib.sha1(f"{card['card_id']}|option|{item.casefold()}".encode("utf-8")).hexdigest())
+        correct_index = next(index for index, option in enumerate(options) if option.casefold() == correct.casefold())
+        quiz.append({
+            "quiz_id": f"quiz-{card['card_id']}",
+            "card_id": card["card_id"],
+            "question": card["question"].replace("Complete the statement:", "Which term best completes the statement:"),
+            "options": options,
+            "correct_option_index": correct_index,
+            "correct_answer": correct,
+            "evidence": card["evidence"],
+            "source": card["source"],
+            "source_label": card["source_label"],
+            "timestamp_seconds": card["timestamp_seconds"],
+            "timestamp": card["timestamp"],
+        })
+        if len(quiz) >= limit:
+            break
+    return quiz
+
+
+@app.get("/api/v1/videos/{job_id}/quiz")
+def generate_lecture_quiz(job_id: str, limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
+    """Build deterministic multiple-choice questions from source-grounded lecture cards."""
+    validate_job_id(job_id)
+    quiz = _build_lecture_quiz(job_id, limit)
+    return {
+        "job_id": job_id,
+        "status": "generated" if quiz else "insufficient_distinct_answers",
+        "question_count": len(quiz),
+        "questions": [
+            {key: value for key, value in item.items() if key not in {"correct_option_index", "correct_answer"}}
+            for item in quiz
+        ],
+        "generation_method": "extractive_answer_pool",
+        "cloud_processing": False,
+        "limitation": "Distractors are other extracted terms from the same lecture, not AI-validated alternatives. Review the evidence before using the quiz for assessment.",
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/quiz/attempts")
+def submit_quiz_attempt(job_id: str, payload: QuizAttemptRequest) -> dict[str, Any]:
+    """Check one selected answer against the locally regenerated source-grounded answer key."""
+    validate_job_id(job_id)
+    quiz = _build_lecture_quiz(job_id, 100)
+    item = next((question for question in quiz if question["quiz_id"] == payload.quiz_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Quiz question was not found in this lecture.")
+    if payload.selected_option_index >= len(item["options"]):
+        raise HTTPException(status_code=422, detail="Selected option is outside this question's choices.")
+
+    is_correct = payload.selected_option_index == item["correct_option_index"]
+    attempts_path = JOB_DIR / job_id / "quiz_attempts.json"
+    try:
+        attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+        if not isinstance(attempts, list):
+            raise ValueError("Quiz attempts must be a JSON list.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved quiz attempts are invalid.") from exc
+
+    record = {
+        "quiz_id": item["quiz_id"],
+        "card_id": item["card_id"],
+        "selected_option_index": payload.selected_option_index,
+        "correct_option_index": item["correct_option_index"],
+        "is_correct": is_correct,
+        "submitted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    attempts.append(record)
+    attempts_path.write_text(json.dumps(attempts[-1000:], ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        **record,
+        "correct_answer": item["correct_answer"],
+        "evidence": item["evidence"],
+        "source_label": item["source_label"],
+        "timestamp_seconds": item["timestamp_seconds"],
+        "cloud_processing": False,
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/flashcards/review")
 def get_flashcard_review_queue(job_id: str) -> dict[str, Any]:
     """Return source-grounded cards with locally persisted spaced-repetition state."""
