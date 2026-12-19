@@ -1105,3 +1105,64 @@ def test_learner_knowledge_graph_validates_limits_and_handles_empty_library(clie
     assert response.json()["processed_lecture_count"] == 0
     assert response.json()["nodes"] == []
     assert response.json()["edges"] == []
+
+
+
+def test_learner_learning_analytics_aggregates_observed_signals_without_mastery_score(client):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    job_ids = ["c" * 32, "d" * 32]
+    texts = [
+        "Mitochondria generate cellular energy through oxidative phosphorylation. Ribosomes synthesize proteins by translating messenger RNA.",
+        "Mitochondria support cellular energy production through oxidative phosphorylation. Photosynthesis converts sunlight into chemical energy in green plants.",
+    ]
+    for job_id, content in zip(job_ids, texts):
+        folder = main.JOB_DIR / job_id
+        folder.mkdir(parents=True)
+        (folder / "source.mp4").write_bytes(b"video")
+        (folder / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": 10, "text": content}]
+        }), encoding="utf-8")
+
+    cards = client.get(f"/api/v1/videos/{job_ids[0]}/flashcards").json()["cards"]
+    target = next(card for card in cards if card["answer"].casefold() == "phosphorylation")
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    (main.JOB_DIR / job_ids[0] / "flashcard_reviews.json").write_text(json.dumps({
+        target["card_id"]: {
+            "last_rating": 0,
+            "last_reviewed_at": past,
+            "due_at": past,
+            "repetitions": 0,
+        }
+    }), encoding="utf-8")
+    (main.JOB_DIR / job_ids[0] / "quiz_attempts.json").write_text(json.dumps([
+        {"card_id": target["card_id"], "quiz_id": "quiz-1", "is_correct": False},
+        {"card_id": target["card_id"], "quiz_id": "quiz-1", "is_correct": False},
+    ]), encoding="utf-8")
+
+    response = client.get("/api/v1/learning-analytics")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "learner_local_library"
+    assert body["cloud_processing"] is False
+    assert body["processed_lecture_count"] == 2
+    assert body["summary"]["review_events"] == 1
+    assert body["summary"]["due_flashcards"] == 1
+    assert body["summary"]["quiz_attempts"] == 2
+    assert body["summary"]["incorrect_quiz_attempts"] == 2
+    concept = next(item for item in body["concepts"] if item["label"].casefold() == "phosphorylation")
+    assert concept["lecture_count"] == 2
+    assert concept["ratings"]["again"] == 1
+    assert concept["signal"] == "repeated_quiz_errors"
+    assert "mastery_score" not in concept
+    assert any("No mastery percentage" in item for item in body["limitations"])
+
+
+def test_learner_learning_analytics_validates_limits_and_skips_empty_library(client):
+    assert client.get("/api/v1/learning-analytics?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/learning-analytics?max_concepts=2").status_code == 422
+    response = client.get("/api/v1/learning-analytics")
+    assert response.status_code == 200
+    assert response.json()["processed_lecture_count"] == 0
+    assert response.json()["concepts"] == []
