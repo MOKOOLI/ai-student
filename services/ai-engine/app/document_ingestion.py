@@ -56,20 +56,19 @@ def _extract_pptx(raw: bytes) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     for slide_number, slide in enumerate(presentation.slides, start=1):
         for shape_index, shape in enumerate(slide.shapes, start=1):
-            if not getattr(shape, "has_text_frame", False):
-                continue
-            text = "\\n".join(
-                paragraph.text.strip()
-                for paragraph in shape.text_frame.paragraphs
-                if paragraph.text.strip()
-            )
-            if text:
-                blocks.append({
-                    "source_type": "slide_text",
-                    "source_index": slide_number,
-                    "shape_index": shape_index,
-                    "text": text,
-                })
+            if getattr(shape, "has_text_frame", False):
+                text = "\\n".join(
+                    paragraph.text.strip()
+                    for paragraph in shape.text_frame.paragraphs
+                    if paragraph.text.strip()
+                )
+                if text:
+                    blocks.append({
+                        "source_type": "slide_text",
+                        "source_index": slide_number,
+                        "shape_index": shape_index,
+                        "text": text,
+                    })
             if getattr(shape, "has_table", False):
                 for row_index, row in enumerate(shape.table.rows, start=1):
                     cells = [cell.text.strip() for cell in row.cells]
