@@ -39,7 +39,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 
 ## Milestone 5 — Research and documents
 - [x] PDF ingestion with page-level text provenance, integrity metadata, section detection and scanned-page reporting (OCR not included)
-- [ ] DOCX and PPTX ingestion
+- [x] Local DOCX/PPTX ingestion with paragraph, table-row, slide and shape provenance plus bounded literal search (API tests authored; on-device verification pending)
 - [x] Research PDF foundation: local upload, listing, page reader, literal cross-document search and section alignment
 - [x] Per-paper evidence matrix with transparent keyword extraction and exact-page matching where possible
 - [x] Cross-paper evidence alignment across 2–10 PDFs, retaining document/section/page provenance and explicitly avoiding pooled conclusions (new API/UI tests submitted to CI)
