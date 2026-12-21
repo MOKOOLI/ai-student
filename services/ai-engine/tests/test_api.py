@@ -1757,3 +1757,59 @@ def test_research_library_search_handles_empty_and_malformed_office_sources(clie
     assert response.json()["count"] == 0
     assert response.json()["corpus_units"] == 0
     assert response.json()["cloud_processing"] is False
+
+
+def test_research_library_hybrid_mode_can_retrieve_semantically_related_nonmatching_terms(client, monkeypatch, tmp_path):
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    for document_id, filename, text in [
+        ("a" * 32, "heart-failure.pdf", "Cardiac pump dysfunction reduces ventricular output."),
+        ("b" * 32, "kidney-study.pdf", "Renal filtration regulates electrolyte balance."),
+    ]:
+        folder = research_root / document_id
+        folder.mkdir()
+        (folder / "document.json").write_text(json.dumps({
+            "metadata": {"document_id": document_id, "filename": filename},
+            "pages": [{"page_number": 4, "text": text}],
+            "sections": [{"heading": "Results", "page_start": 4, "page_end": 4}],
+        }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    monkeypatch.setattr(main, "_semantic_search_scores", lambda query, corpus: ([0.91, 0.18], None))
+    response = client.get("/api/v1/research/search?q=heart%20failure&mode=hybrid&max_results=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["semantic_enabled"] is True
+    assert body["retrieval_mode"] == "hybrid_bm25_semantic_rrf"
+    assert body["results"][0]["filename"] == "heart-failure.pdf"
+    assert body["results"][0]["match_type"] == "hybrid_semantic"
+    assert body["results"][0]["semantic_score"] == 0.91
+    assert body["results"][0]["page_number"] == 4
+    assert body["cloud_processing"] is False
+
+
+def test_research_library_hybrid_mode_falls_back_to_bm25_when_local_model_unavailable(client, monkeypatch, tmp_path):
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    folder = research_root / ("c" * 32)
+    folder.mkdir()
+    (folder / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": "c" * 32, "filename": "cell-study.pdf"},
+        "pages": [{"page_number": 2, "text": "Stem cell differentiation supports tissue repair."}],
+        "sections": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    monkeypatch.setattr(main, "_semantic_search_scores", lambda query, corpus: (None, "optional_fastembed_dependency_missing"))
+    response = client.get("/api/v1/research/search?q=stem%20cell&mode=hybrid")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["semantic_enabled"] is False
+    assert body["retrieval_mode"] == "bm25"
+    assert body["semantic_fallback_reason"] == "optional_fastembed_dependency_missing"
+    assert body["results"][0]["filename"] == "cell-study.pdf"
+    assert body["results"][0]["match_type"] == "bm25_lexical"
