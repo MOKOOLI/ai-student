@@ -73,6 +73,12 @@ Next.js App Router frontend:
 
 ## Research PDF API
 
+### Research Library interface
+
+- `/research` — browser interface for local PDF upload, research-library browsing, literal cross-paper search with page references, section inspection, page-level text review and per-paper heuristic evidence matrices.
+- The interface consumes the existing `/api/v1/research/*` endpoints; it does not add cloud processing or claim semantic paper interpretation.
+
+
 - `POST /api/v1/research/documents` — upload a PDF for local text extraction.
 - `GET /api/v1/research/documents` — list indexed PDFs and metadata.
 - `GET /api/v1/research/documents/{document_id}` — retrieve page-numbered text and heuristically detected paper sections.
