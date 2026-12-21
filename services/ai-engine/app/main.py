@@ -174,7 +174,6 @@ def _build_research_evidence_matrix(document: dict[str, Any]) -> dict[str, list[
             for category, pattern in patterns.items():
                 if re.search(pattern, sentence, flags=re.IGNORECASE):
                     matrix.setdefault(category, []).append(_research_evidence_item(sentence, section, pages))
-                    break
     return matrix
 
 
