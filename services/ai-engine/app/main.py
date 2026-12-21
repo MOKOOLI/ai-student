@@ -1702,7 +1702,7 @@ def build_research_knowledge_graph(
                     <= int(section.get("page_end", section.get("page_start", 1)) or 1)
                 ), None)
                 tokens = [
-                    token.casefold() for token in re.findall(r"[^\\W_]+", content, flags=re.UNICODE)
+                    token.casefold() for token in re.findall(r"[^\W_]+", content, flags=re.UNICODE)
                     if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
                 ]
                 frequencies: dict[str, int] = {}
