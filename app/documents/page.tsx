@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
@@ -57,7 +58,7 @@ export default function DocumentsPage() {
 
   useEffect(() => { void loadDocuments(); }, [loadDocuments]);
 
-  async function uploadDocument(event: React.FormEvent<HTMLFormElement>) {
+  async function uploadDocument(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!file) return;
     setBusy("upload");
@@ -158,7 +159,7 @@ export default function DocumentsPage() {
       {selected && <section className="documents-panel documents-reader">
         <div className="documents-section-head"><div><h2>{selected.metadata.filename}</h2><p>{selected.metadata.format.toUpperCase()} · {selected.blocks.length} extracted blocks</p></div><button className="documents-refresh" type="button" onClick={() => setSelected(null)}>Close</button></div>
         {selected.blocks.map((block, index) => <article className="documents-block" key={`${block.source_type}-${block.source_index}-${block.row_index || index}`}>
-          <span>{block.source_type.replaceAll("_", " ")} · {block.format || selected.metadata.format.toUpperCase()} {block.source_index}{block.shape_index ? ` · Shape ${block.shape_index}` : ""}{block.row_index ? ` · Row ${block.row_index}` : ""}{block.heading_level ? ` · ${block.heading_level}` : ""}</span>
+          <span>{block.source_type.replaceAll("_", " ")} · {selected.metadata.format.toUpperCase()} {block.source_index}{block.shape_index ? ` · Shape ${block.shape_index}` : ""}{block.row_index ? ` · Row ${block.row_index}` : ""}{block.heading_level ? ` · ${block.heading_level}` : ""}</span>
           <p>{block.text}</p>
         </article>)}
       </section>}
