@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
-type Meta = { document_id: string; filename: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; created_at: string; file_size_bytes: number };
+type Meta = { document_id: string; filename: string; sha256?: string; page_count: number; searchable_pages: number; scanned_or_empty_pages: number; created_at: string; file_size_bytes: number };
 type Section = { heading: string; page_start: number; page_end: number; text: string; detection_method?: string };
 type ResearchDoc = { metadata: Meta; pages: { page_number: number; text: string; extraction_status: string }[]; sections: Section[]; limitations: string[] };
 type Matrix = { filename: string; matrix: Record<string, { section: string; page_start: number; page_end: number; text: string }[]>; evidence_count: number; limitations: string[] };
