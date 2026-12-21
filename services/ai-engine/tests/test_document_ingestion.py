@@ -101,3 +101,20 @@ def test_pptx_parser_extracts_real_slide_text_and_table_rows():
     blocks = document_ingestion._extract_pptx(output.getvalue())
     assert any(block["source_type"] == "slide_text" and "Hematopoietic stem cell" in block["text"] for block in blocks)
     assert any(block["source_type"] == "slide_table_row" and "CD34+ | Cell dose" == block["text"] for block in blocks)
+
+
+def test_pptx_parser_joins_text_frame_paragraphs_with_real_newlines():
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    textbox = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(2))
+    frame = textbox.text_frame
+    frame.text = "First concept"
+    frame.add_paragraph().text = "Second concept"
+    output = io.BytesIO()
+    presentation.save(output)
+
+    blocks = document_ingestion._extract_pptx(output.getvalue())
+    assert blocks[0]["text"] == "First concept\\nSecond concept"
