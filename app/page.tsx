@@ -43,6 +43,18 @@ type KnowledgeEdge = { id: string; source: string; target: string; relation: str
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
+type ResearchKnowledgeGraph = {
+  processed_lecture_count: number; processed_document_count: number; concept_count: number;
+  relationship_count: number; cross_source_concept_count: number;
+  nodes: Array<{
+    id: string; label: string; mentions: number; source_types: string[];
+    job_ids: string[]; document_ids: string[]; lecture_count: number;
+    research_document_count: number; cross_source: boolean;
+    evidence: Array<{ source_type: string; job_id?: string; document_id?: string; filename?: string; page_number?: number; section?: string | null; timestamp_seconds?: number; source?: string; text: string }>;
+  }>;
+  edges: Array<{ id: string; source: string; target: string; relation: string; weight: number }>;
+  limitations: string[];
+};
 type ResearchSection = { section_id: string; heading: string; heading_as_found: string; page_start: number; page_end: number; text: string; character_count: number; detection_method: string };
 type ResearchComparisonDocument = { document_id: string; filename: string; page_count: number; sections_detected: number; sections: Record<string, Array<{text:string;page_start:number;page_end:number;heading_as_found:string}>> };
 type ResearchEvidenceCompareItem = ResearchEvidenceItem & { document_id: string; filename: string };
@@ -121,6 +133,7 @@ export default function Home() {
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
   const [researchFile, setResearchFile] = useState<File | null>(null);
   const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);
+  const [researchKnowledgeGraph, setResearchKnowledgeGraph] = useState<ResearchKnowledgeGraph | null>(null);
   const [selectedResearch, setSelectedResearch] = useState<ResearchDocumentContent | null>(null);
   const [researchQuery, setResearchQuery] = useState("");
   const [researchSearch, setResearchSearch] = useState(false);
@@ -554,6 +567,22 @@ export default function Home() {
     }
   }
 
+  async function buildResearchKnowledgeGraph() {
+    setBusy("research-knowledge-graph");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/research-knowledge-graph?max_jobs=50&max_documents=50&max_concepts=120`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setResearchKnowledgeGraph(data);
+      setNotice(`Cross-source graph refreshed: ${data.concept_count} concepts, ${data.cross_source_concept_count} shared across lectures and papers.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the cross-source research graph.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function loadLearningAnalytics() {
     setBusy("learning-analytics");
     setError("");
@@ -741,6 +770,28 @@ export default function Home() {
               <p className="search-footnote">This aligns detected section text only. It does not evaluate study quality, resolve conflicting findings, or establish scientific consensus.</p>
             </div>}
           </div>
+          <section className="research-knowledge-graph">
+            <div className="timeline-head">
+              <div><h3>Cross-source Knowledge Graph</h3><p>Exact-label terms shared across lecture transcripts, slide OCR and indexed research PDFs.</p></div>
+              <button type="button" disabled={!!busy} onClick={buildResearchKnowledgeGraph}>{busy === "research-knowledge-graph" ? "Mapping sources…" : researchKnowledgeGraph ? "Refresh graph" : "Build cross-source graph"}</button>
+            </div>
+            {researchKnowledgeGraph && <>
+              <div className="kg-metrics">
+                <span><b>{researchKnowledgeGraph.concept_count}</b> terms</span>
+                <span><b>{researchKnowledgeGraph.cross_source_concept_count}</b> shared across source types</span>
+                <span><b>{researchKnowledgeGraph.processed_lecture_count + researchKnowledgeGraph.processed_document_count}</b> sources scanned</span>
+              </div>
+              {researchKnowledgeGraph.nodes.length > 0 ? <div className="kg-node-list">
+                {researchKnowledgeGraph.nodes.filter((node) => node.cross_source || node.mentions > 1).slice(0, 40).map((node) => <article className="kg-node" key={node.id}>
+                  <div><b>{node.label}</b><small>{node.source_types.join(" + ")} · {node.lecture_count} lecture(s) · {node.research_document_count} paper(s) · {node.mentions} extracted mentions</small>
+                    {node.evidence.slice(0, 2).map((item, index) => <small key={index}>{item.source_type === "research_paper" ? `${item.filename || "Research PDF"} · p.${item.page_number ?? "—"}${item.section ? " · " + item.section : ""}` : `Lecture ${(item.job_id || "").slice(0, 8)} · ${timecode(item.timestamp_seconds || 0)}`}</small>)}
+                  </div>
+                  {node.evidence.find((item) => item.source_type === "research_paper" && item.document_id) && <button type="button" onClick={() => openResearchDocument(node.evidence.find((item) => item.source_type === "research_paper" && item.document_id)!.document_id!)}>Open paper ↗</button>}
+                </article>)}
+              </div> : <p className="search-empty">No extractable concepts were found. Add lecture transcripts or searchable PDF text.</p>}
+              <ul className="kg-limitations">{researchKnowledgeGraph.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </>}
+          </section>
           {researchEvidenceComparison && <div className="research-evidence-comparison">
             <div className="research-list-heading"><b>CROSS-PAPER EVIDENCE MATRIX</b><span>{researchEvidenceComparison.evidence_count} snippets · {researchEvidenceComparison.document_count} papers</span></div>
             {Object.entries(researchEvidenceComparison.categories).map(([category, items]) => <section className="research-evidence-comparison-category" key={category}>
