@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from app.document_ingestion import router as document_router
@@ -22,6 +24,9 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.getenv("AI_STUDENT_DATA_DIR", str(APP_ROOT / "data"))).resolve()
 UPLOAD_DIR = DATA_ROOT / "uploads"
 JOB_DIR = DATA_ROOT / "jobs"
+RESEARCH_DIR = DATA_ROOT / "research"
+MAX_RESEARCH_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
+MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
 MAX_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
@@ -45,6 +50,324 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+
+
+_RESEARCH_SECTION_HEADINGS = {
+    "abstract": "Abstract",
+    "introduction": "Introduction",
+    "background": "Introduction",
+    "methods": "Methods",
+    "materials and methods": "Methods",
+    "methodology": "Methods",
+    "results": "Results",
+    "discussion": "Discussion",
+    "conclusion": "Conclusion",
+    "conclusions": "Conclusion",
+    "limitations": "Limitations",
+    "references": "References",
+}
+
+
+def extract_research_sections(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detect explicit standalone paper headings while retaining page provenance."""
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for page in pages:
+        page_number = int(page.get("page_number", 0) or 0)
+        for raw_line in str(page.get("text", "")).splitlines():
+            line = raw_line.strip()
+            normalized = " ".join(line.casefold().replace("&", "and").split())
+            heading = _RESEARCH_SECTION_HEADINGS.get(normalized)
+            if heading:
+                if current is not None:
+                    current["text"] = "\n".join(current.pop("_lines")).strip()
+                    sections.append(current)
+                current = {
+                    "heading": heading,
+                    "heading_as_found": line,
+                    "page_start": page_number,
+                    "page_end": page_number,
+                    "detection_method": "standalone_heading_heuristic",
+                    "_lines": [],
+                }
+            elif current is not None and line:
+                current["_lines"].append(line)
+                current["page_end"] = page_number
+    if current is not None:
+        current["text"] = "\n".join(current.pop("_lines")).strip()
+        if current["text"]:
+            sections.append(current)
+    return [section for section in sections if section.get("text")]
+
+
+def _research_document_path(document_id: str) -> Path:
+    if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+        raise HTTPException(status_code=400, detail="Invalid research document ID.")
+    return RESEARCH_DIR / document_id / "document.json"
+
+
+def _load_research_document(document_id: str) -> dict[str, Any]:
+    path = _research_document_path(document_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Research document was not found.")
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored research document is invalid.") from exc
+    if not isinstance(stored, dict):
+        raise HTTPException(status_code=500, detail="Stored research document is invalid.")
+    return stored
+
+
+def _validate_research_selection(document_ids: str) -> list[str]:
+    ids = [item.strip() for item in document_ids.split(",") if item.strip()]
+    if not 2 <= len(ids) <= 10:
+        raise HTTPException(status_code=422, detail="Select between 2 and 10 research documents.")
+    for document_id in ids:
+        if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+            raise HTTPException(status_code=400, detail="One or more research document IDs are invalid.")
+    return ids
+
+
+def _research_sentences(text: str) -> list[str]:
+    import re
+    return [part.strip() for part in re.split(r"(?<=[.!?])\\s+", text) if part.strip()]
+
+
+def _research_evidence_item(sentence: str, section: dict[str, Any], pages: list[dict[str, Any]]) -> dict[str, Any]:
+    import re
+    normalized = lambda value: " ".join(re.findall(r"\\w+", value.casefold()))
+    needle = normalized(sentence)
+    match = next((page for page in pages if needle and needle in normalized(str(page.get("text", "")))), None)
+    item = {
+        "section": section.get("heading"),
+        "page_start": int(section.get("page_start", 1) or 1),
+        "page_end": int(section.get("page_end", section.get("page_start", 1)) or 1),
+        "text": sentence,
+    }
+    if match is not None:
+        item["page_start"] = item["page_end"] = int(match.get("page_number", item["page_start"]))
+        item["page_match_method"] = "exact_normalized_text_match"
+    else:
+        item["page_match_method"] = "section_range_fallback"
+    return item
+
+
+def _build_research_evidence_matrix(document: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    import re
+    patterns = {
+        "study_design": r"\\b(prospective|retrospective|randomi[sz]ed|cohort|case[- ]control|cross[- ]sectional|phase [1-4]|systematic review|meta-analysis)\\b",
+        "population": r"\\b(patients?|participants?|subjects?|children|adults|donors?|recipients?)\\b",
+        "intervention": r"\\b(received|treated|infusion|administered|transplantation|therapy|intervention|cells? were)\\b",
+        "comparator": r"\\b(control group|placebo|standard of care|comparator|compared with|versus|\\bvs\\.?)\\b",
+        "outcomes": r"\\b(primary endpoint|secondary endpoint|overall response|progression[- ]free survival|overall survival|event[- ]free survival|adverse events?|outcome)\\b",
+        "results": r"\\b(hazard ratio|confidence interval|increased|decreased|improved|reduced|response rate|survival|viability)\\b",
+        "limitations": r"\\b(limitation|small sample|single[- ]center|single[- ]centre|bias|underpowered|however)\\b",
+    }
+    matrix: dict[str, list[dict[str, Any]]] = {}
+    pages = document.get("pages", []) if isinstance(document.get("pages", []), list) else []
+    for section in document.get("sections", []) if isinstance(document.get("sections", []), list) else []:
+        if not isinstance(section, dict):
+            continue
+        for sentence in _research_sentences(str(section.get("text", ""))):
+            for category, pattern in patterns.items():
+                if re.search(pattern, sentence, flags=re.IGNORECASE):
+                    matrix.setdefault(category, []).append(_research_evidence_item(sentence, section, pages))
+                    break
+    return matrix
+
+
+@app.post("/api/v1/research/documents")
+async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, Any]:
+    filename = Path(file.filename or "research.pdf").name
+    if Path(filename).suffix.lower() != ".pdf":
+        await file.close()
+        raise HTTPException(status_code=415, detail="Only PDF research documents are supported.")
+    raw = await file.read(MAX_RESEARCH_BYTES + 1)
+    await file.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="The uploaded PDF is empty.")
+    if len(raw) > MAX_RESEARCH_BYTES:
+        raise HTTPException(status_code=413, detail="The PDF exceeds the configured upload limit.")
+    if not raw.startswith(b"%PDF-"):
+        raise HTTPException(status_code=422, detail="The uploaded file does not have a valid PDF signature.")
+    try:
+        reader = PdfReader(io.BytesIO(raw), strict=False)
+        if getattr(reader, "is_encrypted", False):
+            raise HTTPException(status_code=422, detail="Encrypted PDFs are not supported.")
+        page_count = len(reader.pages)
+        if page_count > MAX_RESEARCH_PAGES:
+            raise HTTPException(status_code=413, detail="The PDF exceeds the configured page limit.")
+        pages = []
+        for page_number, page in enumerate(reader.pages, start=1):
+            extracted = page.extract_text() or ""
+            extracted = str(extracted).strip()
+            pages.append({
+                "page_number": page_number,
+                "text": extracted,
+                "character_count": len(extracted),
+                "extraction_status": "text_extracted" if extracted else "no_text_detected",
+            })
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="The PDF could not be parsed.") from exc
+    searchable_pages = sum(1 for page in pages if page["text"])
+    document_id = uuid.uuid4().hex
+    metadata = {
+        "document_id": document_id,
+        "filename": filename,
+        "format": "pdf",
+        "file_size_bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "page_count": page_count,
+        "searchable_pages": searchable_pages,
+        "scanned_or_empty_pages": page_count - searchable_pages,
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "extraction_method": "pypdf",
+        "cloud_processing": False,
+    }
+    document = {
+        "metadata": metadata,
+        "pages": pages,
+        "sections": extract_research_sections(pages),
+        "limitations": [
+            "Text extraction does not OCR scanned or image-only pages.",
+            "Section headings are detected heuristically and may not match nonstandard paper layouts.",
+            "Extracted text and evidence categories require verification against the original PDF.",
+        ],
+    }
+    directory = RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=False)
+    (directory / "document.json").write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "indexed", **metadata}
+
+
+@app.get("/api/v1/research/documents")
+def list_research_documents() -> dict[str, Any]:
+    documents = []
+    if RESEARCH_DIR.is_dir():
+        for path in RESEARCH_DIR.glob("*/document.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                metadata = stored.get("metadata")
+                if isinstance(metadata, dict):
+                    documents.append(metadata)
+            except (OSError, json.JSONDecodeError, AttributeError):
+                continue
+    documents.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    return {"documents": documents, "count": len(documents), "cloud_processing": False}
+
+
+@app.get("/api/v1/research/documents/{document_id}")
+def read_research_document(document_id: str) -> dict[str, Any]:
+    return {**_load_research_document(document_id), "cloud_processing": False}
+
+
+@app.get("/api/v1/research/search")
+def search_research_documents(
+    q: str = Query(..., min_length=2, max_length=120),
+    max_results: int = Query(20, ge=1, le=100),
+) -> dict[str, Any]:
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search query must contain at least two non-space characters.")
+    results = []
+    if RESEARCH_DIR.is_dir():
+        for path in RESEARCH_DIR.glob("*/document.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                metadata = stored.get("metadata", {})
+                for page in stored.get("pages", []):
+                    text = str(page.get("text", ""))
+                    position = text.casefold().find(query.casefold())
+                    if position < 0:
+                        continue
+                    left, right = max(0, position - 180), min(len(text), position + len(query) + 260)
+                    results.append({
+                        "document_id": metadata.get("document_id", path.parent.name),
+                        "filename": metadata.get("filename", "research.pdf"),
+                        "page_number": page.get("page_number"),
+                        "evidence_location": f"page {page.get('page_number')}",
+                        "excerpt": ("…" if left else "") + text[left:right] + ("…" if right < len(text) else ""),
+                    })
+                    if len(results) >= max_results:
+                        break
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+                continue
+            if len(results) >= max_results:
+                break
+    return {"query": query, "results": results, "count": len(results), "method": "literal_case_insensitive", "cloud_processing": False}
+
+
+@app.get("/api/v1/research/compare")
+def compare_research_documents(document_ids: str = Query(...)) -> dict[str, Any]:
+    ids = _validate_research_selection(document_ids)
+    documents = []
+    for document_id in ids:
+        stored = _load_research_document(document_id)
+        sections_by_heading: dict[str, list[dict[str, Any]]] = {}
+        for section in stored.get("sections", []):
+            sections_by_heading.setdefault(str(section.get("heading", "Other")), []).append(section)
+        documents.append({
+            "document_id": document_id,
+            "filename": stored.get("metadata", {}).get("filename", "research.pdf"),
+            "sections": sections_by_heading,
+        })
+    return {
+        "document_count": len(documents),
+        "documents": documents,
+        "limitations": ["This comparison aligns extracted sections only; it does not judge study quality or synthesize scientific conclusions."],
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/research/evidence-matrix/{document_id}")
+def research_evidence_matrix(document_id: str) -> dict[str, Any]:
+    stored = _load_research_document(document_id)
+    matrix = _build_research_evidence_matrix(stored)
+    metadata = stored.get("metadata", {})
+    limitations = [
+        "These are keyword-triggered excerpts, not validated study annotations.",
+        "Absent fields indicate that no matching text was detected; they do not prove the information is absent from the paper.",
+        "Page numbers use exact normalized text matching when possible; otherwise section page ranges are used.",
+    ]
+    return {
+        "document_id": document_id,
+        "filename": metadata.get("filename", "research.pdf"),
+        "matrix": matrix,
+        "evidence_count": sum(len(items) for items in matrix.values()),
+        "limitations": limitations,
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/research/evidence-compare")
+def compare_research_evidence(document_ids: str = Query(...)) -> dict[str, Any]:
+    ids = _validate_research_selection(document_ids)
+    categories: dict[str, list[dict[str, Any]]] = {}
+    for document_id in ids:
+        stored = _load_research_document(document_id)
+        metadata = stored.get("metadata", {})
+        matrix = _build_research_evidence_matrix(stored)
+        for category, items in matrix.items():
+            for item in items:
+                categories.setdefault(category, []).append({
+                    **item,
+                    "document_id": document_id,
+                    "filename": metadata.get("filename", "research.pdf"),
+                })
+    return {
+        "document_count": len(ids),
+        "evidence_count": sum(len(items) for items in categories.values()),
+        "categories": categories,
+        "limitations": [
+            "Evidence excerpts remain separate by document; No pooled effect or combined scientific conclusion is calculated.",
+            "Keyword categories are not validated study annotations.",
+        ],
+        "cloud_processing": False,
+    }
 
 
 def ensure_workspace() -> None:
