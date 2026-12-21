@@ -1299,6 +1299,12 @@ def test_learner_learning_analytics_aggregates_observed_signals_without_mastery_
         {"card_id": target["card_id"], "quiz_id": "quiz-1", "is_correct": False},
         {"card_id": target["card_id"], "quiz_id": "quiz-1", "is_correct": False},
     ]), encoding="utf-8")
+    (main.JOB_DIR / job_ids[0] / "exam_sessions.json").write_text(json.dumps([{
+        "session_id": "exam-session",
+        "evidence": {"S1": {"text": "Oxidative phosphorylation produces cellular energy."}},
+        "questions": [{"question_id": "q1", "evidence_ids": ["S1"]}],
+        "attempts": [{"question_id": "q1", "is_correct": False}],
+    }]), encoding="utf-8")
 
     response = client.get("/api/v1/learning-analytics")
     assert response.status_code == 200
@@ -1310,10 +1316,16 @@ def test_learner_learning_analytics_aggregates_observed_signals_without_mastery_
     assert body["summary"]["due_flashcards"] == 1
     assert body["summary"]["quiz_attempts"] == 2
     assert body["summary"]["incorrect_quiz_attempts"] == 2
+    assert body["summary"]["exam_attempts"] == 1
+    assert body["summary"]["incorrect_exam_attempts"] == 1
     concept = next(item for item in body["concepts"] if item["label"].casefold() == "phosphorylation")
     assert concept["lecture_count"] == 2
     assert concept["ratings"]["again"] == 1
-    assert concept["signal"] == "repeated_quiz_errors"
+    assert concept["flashcard_count"] >= 1
+    assert concept["review_events"] == 1
+    assert concept["exam_attempts"] == 1
+    assert concept["incorrect_exam_attempts"] == 1
+    assert concept["signal"] == "repeated_exam_errors"
     assert "mastery_score" not in concept
     assert any("No mastery percentage" in item for item in body["limitations"])
 
