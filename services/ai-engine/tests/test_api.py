@@ -1684,3 +1684,76 @@ def test_research_knowledge_graph_preserves_pptx_slide_and_shape_provenance(clie
     relations = {edge["relation"] for edge in body["edges"]}
     assert "co-mentioned-in-office-slide-shape" in relations
     assert "co-mentioned-in-office-slide-table-row" in relations
+
+
+def test_research_library_search_ranks_pdf_and_office_evidence_with_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    pdf_id = "1" * 32
+    pdf_dir = research_root / pdf_id
+    pdf_dir.mkdir()
+    (pdf_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": pdf_id, "filename": "mitochondria-review.pdf"},
+        "sections": [{"heading": "Results", "page_start": 2, "page_end": 2}],
+        "pages": [
+            {"page_number": 1, "text": "A brief background about cell therapy."},
+            {"page_number": 2, "text": "Mitochondrial oxidative phosphorylation supports cellular ATP production."},
+        ],
+    }), encoding="utf-8")
+    docx_id = "2" * 32
+    (office_root / f"{docx_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": docx_id, "filename": "mitochondria-notes.docx", "format": "docx"},
+        "blocks": [{
+            "source_type": "paragraph", "source_index": 5,
+            "heading_level": "Heading 2",
+            "text": "Mitochondrial pathways regulate cellular energy.",
+        }],
+    }), encoding="utf-8")
+    pptx_id = "3" * 32
+    (office_root / f"{pptx_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": pptx_id, "filename": "cell-metabolism.pptx", "format": "pptx"},
+        "blocks": [{
+            "source_type": "slide_text", "source_index": 7, "shape_index": 2,
+            "text": "Oxidative phosphorylation produces ATP.",
+        }],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+
+    response = client.get("/api/v1/research/search?q=mitochondrial%20oxidative%20phosphorylation&max_results=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["method"] == "local_bm25_hybrid_library_search"
+    assert body["cloud_processing"] is False
+    assert body["corpus_units"] == 4
+    assert {item["source_type"] for item in body["results"]} == {"research_pdf", "office_document"}
+    pdf_result = next(item for item in body["results"] if item["source_type"] == "research_pdf")
+    assert pdf_result["filename"] == "mitochondria-review.pdf"
+    assert pdf_result["page_number"] == 2
+    assert pdf_result["section"] == "Results"
+    assert pdf_result["evidence_location"] == "page 2"
+    office_results = [item for item in body["results"] if item["source_type"] == "office_document"]
+    assert any(item["evidence_location"] == "paragraph 5" for item in office_results)
+    assert any(item["evidence_location"] == "slide 7, shape 2" for item in office_results)
+    assert all(item["score"] > 0 and item["matched_terms"] for item in body["results"])
+    assert "not semantic" in body["limitations"][0]
+
+
+def test_research_library_search_handles_empty_and_malformed_office_sources(client, monkeypatch, tmp_path):
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    (office_root / "bad.json").write_text("{broken", encoding="utf-8")
+    (office_root / "wrong-shape.json").write_text(json.dumps({"metadata": [], "blocks": {}}), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    response = client.get("/api/v1/research/search?q=cell")
+    assert response.status_code == 200
+    assert response.json()["count"] == 0
+    assert response.json()["corpus_units"] == 0
+    assert response.json()["cloud_processing"] is False
