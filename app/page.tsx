@@ -77,7 +77,7 @@ type LearningAnalytics = { processed_lecture_count: number; available_lecture_co
 type StudyPlan = {
   progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number; missed_ai_exam_questions: number };
   scheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
-  unscheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  unscheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
   days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
 };
 
@@ -1097,7 +1097,7 @@ export default function Home() {
             <p>Distractors are other terms extracted from the same lecture. This is a practice aid, not a validated examination.</p>
           </div>}
           <div className="study-guide-actions">
-            <div><b>Adaptive 7-day study plan</b><p>Prioritizes due flashcards, then missed quiz questions, then new material. Uses a 30-minute daily budget.</p></div>
+            <div><b>Adaptive 7-day study plan</b><p>Prioritizes due flashcards, missed quiz questions, missed AI exam questions, then new material. Uses a 30-minute daily budget.</p></div>
             <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyPlan}>{busy === "study-plan" ? "Planning…" : "Build my study plan"}</button>
           </div>
           {studyPlan && <div className="study-guide-output plan-output">
