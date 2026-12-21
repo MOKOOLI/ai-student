@@ -57,7 +57,7 @@ def _extract_pptx(raw: bytes) -> list[dict[str, Any]]:
     for slide_number, slide in enumerate(presentation.slides, start=1):
         for shape_index, shape in enumerate(slide.shapes, start=1):
             if getattr(shape, "has_text_frame", False):
-                text = "\\n".join(
+                text = "\n".join(
                     paragraph.text.strip()
                     for paragraph in shape.text_frame.paragraphs
                     if paragraph.text.strip()
