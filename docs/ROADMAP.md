@@ -47,7 +47,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [ ] DOI/metadata enrichment and citation tracking for external research sources
 - [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
 - [x] Learner-wide local Knowledge Graph merging normalized concepts across lectures with per-document evidence provenance (API tests authored; UI integration and on-device verification pending)
-- [x] Cross-source Research Knowledge Graph merges exact-label lecture and PDF terms with separate page/section and timestamp provenance (API tests and library UI added; CI/on-device verification pending)
+- [x] Cross-source Research Knowledge Graph merges exact-label lecture, PDF and Office terms with timestamp, page/section, paragraph/table-row and slide/shape provenance (API tests and library UI added; CI/on-device verification pending)
 
 ## Milestone 6 — Complete learning suite
 - [ ] Problem Solver
