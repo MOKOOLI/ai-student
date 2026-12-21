@@ -75,8 +75,8 @@ type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage
 type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
 
 type StudyPlan = {
-  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
-  scheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number; missed_ai_exam_questions: number };
+  scheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
   unscheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
   days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
 };
@@ -1104,7 +1104,8 @@ export default function Home() {
             <div className="study-guide-toolbar"><span>YOUR NEXT 7 DAYS · LOCAL ONLY</span><span>30 MINUTES / DAY</span></div>
             <div className="plan-metrics">
               <div><strong>{studyPlan.progress.due_flashcards}</strong><small>Due reviews</small></div>
-              <div><strong>{studyPlan.progress.missed_quiz_questions}</strong><small>Missed questions</small></div>
+              <div><strong>{studyPlan.progress.missed_quiz_questions + studyPlan.progress.missed_ai_exam_questions}</strong><small>Missed questions</small></div>
+              <div><strong>{studyPlan.progress.missed_ai_exam_questions}</strong><small>AI exam errors</small></div>
               <div><strong>{studyPlan.progress.new_flashcards}</strong><small>New cards</small></div>
             </div>
             <div className="plan-days">{studyPlan.days.map((day) => <section className="plan-day" key={day.date}>
@@ -1115,8 +1116,8 @@ export default function Home() {
                 <b>{task.estimated_minutes}m</b>
               </div>) : <p className="plan-rest">No tasks scheduled. Use this as a catch-up or rest day.</p>}
             </section>)}</div>
-            {(studyPlan.unscheduled.due_flashcards + studyPlan.unscheduled.quiz_retries + studyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks exceed this week's available study time. They remain unscheduled rather than being squeezed into an overloaded day.</p>}
-            <p>This is a transparent heuristic plan, not a validated mastery prediction. It adapts only to saved review ratings and quiz attempts.</p>
+            {(studyPlan.unscheduled.due_flashcards + studyPlan.unscheduled.quiz_retries + studyPlan.unscheduled.ai_exam_retries + studyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks exceed this week's available study time. They remain unscheduled rather than being squeezed into an overloaded day.</p>}
+            <p>This is a transparent heuristic plan, not a validated mastery prediction. It adapts to saved review ratings, quiz attempts, and submitted AI exam mistakes.</p>
           </div>}
           {studyGuide && <div className="study-guide-output">
             <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
