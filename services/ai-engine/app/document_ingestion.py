@@ -177,7 +177,7 @@ def list_documents() -> dict[str, Any]:
 
 def _search_tokens(value: str) -> list[str]:
     """Tokenize Unicode words consistently for local lexical retrieval."""
-    return re.findall(r"[^\\W_]+", value.casefold(), flags=re.UNICODE)
+    return re.findall(r"[^\W_]+", value.casefold(), flags=re.UNICODE)
 
 
 @router.get("/search")
