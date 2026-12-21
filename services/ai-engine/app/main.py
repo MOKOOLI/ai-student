@@ -2642,6 +2642,9 @@ def get_adaptive_study_plan(
         attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
         if not isinstance(reviews, dict) or not isinstance(attempts, list):
             raise ValueError("Saved learning progress has an invalid shape.")
+        exam_sessions = _read_exam_sessions(job_dir)
+        if not isinstance(exam_sessions, list):
+            raise ValueError("Saved AI exam sessions have an invalid shape.")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved learning progress is invalid.") from exc
 
@@ -2665,6 +2668,13 @@ def get_adaptive_study_plan(
         str(item.get("quiz_id"))
         for item in attempts
         if isinstance(item, dict) and item.get("is_correct") is False and item.get("quiz_id")
+    ))
+    failed_exam_ids = list(dict.fromkeys(
+        f"{session.get('session_id')}:{attempt.get('question_id')}"
+        for session in exam_sessions if isinstance(session, dict)
+        for attempt in session.get("attempts", []) if isinstance(attempt, dict)
+        and attempt.get("is_correct") is False and attempt.get("question_id")
+        and session.get("session_id")
     ))
     due_cards.sort(key=lambda card: (0 if card["card_id"] in reviewed_ids else 1, card["timestamp_seconds"]))
     new_cards.sort(key=lambda card: card["timestamp_seconds"])
@@ -2705,10 +2715,12 @@ def get_adaptive_study_plan(
 
     schedule("review_due", "Review due flashcards", due_cards, 2)
     schedule("retry_mistakes", "Retry missed quiz questions", failed_quiz_ids, 4)
+    schedule("retry_exam_mistakes", "Revisit missed AI exam questions", failed_exam_ids, 5)
     schedule("learn_new", "Learn new flashcards", new_cards, 2)
 
     scheduled_due = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "review_due")
     scheduled_retries = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "retry_mistakes")
+    scheduled_exam_retries = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "retry_exam_mistakes")
     scheduled_new = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "learn_new")
     return {
         "job_id": job_id,
@@ -2720,21 +2732,24 @@ def get_adaptive_study_plan(
             "due_flashcards": len(due_cards),
             "new_flashcards": len(new_cards),
             "missed_quiz_questions": len(failed_quiz_ids),
+            "missed_ai_exam_questions": len(failed_exam_ids),
         },
         "scheduled": {
             "due_flashcards": scheduled_due,
             "quiz_retries": scheduled_retries,
+            "ai_exam_retries": scheduled_exam_retries,
             "new_flashcards": scheduled_new,
         },
         "unscheduled": {
             "due_flashcards": len(due_cards) - scheduled_due,
             "quiz_retries": len(failed_quiz_ids) - scheduled_retries,
+            "ai_exam_retries": len(failed_exam_ids) - scheduled_exam_retries,
             "new_flashcards": len(new_cards) - scheduled_new,
         },
         "days": daily,
-        "planning_method": "due_reviews_then_missed_quizzes_then_new_cards",
+        "planning_method": "due_reviews_then_missed_quizzes_then_missed_ai_exam_questions_then_new_cards",
         "cloud_processing": False,
-        "limitation": "This transparent heuristic plan uses saved flashcard reviews and quiz attempts. It is not a validated mastery model and does not infer learning from passive video views.",
+        "limitation": "This transparent heuristic plan uses saved flashcard reviews, quiz attempts, and submitted AI exam mistakes. It is not a validated mastery model and does not infer learning from passive video views.",
     }
 
 
