@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 import shutil
 import subprocess
@@ -1565,6 +1566,224 @@ def build_learner_knowledge_graph(
             "Extracted concepts may contain speech-recognition or OCR errors; verify them against source material.",
         ],
     }
+
+
+@app.get("/api/v1/research-knowledge-graph")
+def build_research_knowledge_graph(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_documents: int = Query(30, ge=1, le=100),
+    max_concepts: int = Query(80, ge=5, le=160),
+) -> dict[str, Any]:
+    """Merge exact-label terms across lecture segments and research PDF pages.
+
+    Relationships remain source-unit co-mentions; shared labels are not semantic
+    equivalence, synonym, causal, or scientific relationships.
+    """
+    nodes_by_label: dict[str, dict[str, Any]] = {}
+    edges_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+    processed_job_ids: list[str] = []
+    processed_documents: list[str] = []
+
+    def add_node(label: str, source_type: str, evidence: dict[str, Any], source_id: str) -> str:
+        key = label.casefold().strip()
+        if not key:
+            return ""
+        node = nodes_by_label.setdefault(key, {
+            "id": "research-concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+            "label": label,
+            "mentions": 0,
+            "source_types": set(),
+            "job_ids": set(),
+            "document_ids": set(),
+            "evidence": [],
+        })
+        node["mentions"] += 1
+        node["source_types"].add(source_type)
+        if source_type == "lecture":
+            node["job_ids"].add(source_id)
+        else:
+            node["document_ids"].add(source_id)
+        if len(node["evidence"]) < 12:
+            node["evidence"].append({"source_type": source_type, **evidence})
+        return key
+
+    def add_edge(left: str, right: str, relation: str, evidence: dict[str, Any]) -> None:
+        if not left or not right or left == right:
+            return
+        pair = tuple(sorted((left, right)))
+        edge_key = (pair[0], pair[1], relation)
+        edge = edges_by_key.setdefault(edge_key, {
+            "id": "research-edge-" + hashlib.sha1("|".join(edge_key).encode("utf-8")).hexdigest()[:14],
+            "source": nodes_by_label[pair[0]]["id"],
+            "target": nodes_by_label[pair[1]]["id"],
+            "relation": relation,
+            "weight": 0,
+            "evidence": [],
+        })
+        edge["weight"] += 1
+        if len(edge["evidence"]) < 12:
+            edge["evidence"].append(evidence)
+
+    lecture_candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                lecture_candidates.append(folder)
+    lecture_candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    for folder in lecture_candidates[:max_jobs]:
+        job_id = folder.name
+        try:
+            graph = build_lecture_knowledge_graph(job_id, max_concepts=max_concepts)
+        except HTTPException as exc:
+            if exc.status_code in {404, 409}:
+                continue
+            raise
+        processed_job_ids.append(job_id)
+        local_keys: dict[str, str] = {}
+        for node in graph.get("nodes", []):
+            label = str(node.get("label", "")).strip()
+            key = add_node(label, "lecture", {
+                "job_id": job_id,
+                **(node.get("evidence", [{}])[0] if node.get("evidence") else {}),
+            }, job_id)
+            if key:
+                local_keys[str(node.get("id"))] = key
+        for edge in graph.get("edges", []):
+            left = local_keys.get(str(edge.get("source")))
+            right = local_keys.get(str(edge.get("target")))
+            if left and right:
+                for item in edge.get("evidence", [])[:12]:
+                    add_edge(left, right, "co-mentioned-within-lecture-segment", {
+                        "job_id": job_id, **item,
+                    })
+
+    stop_words = {
+        "about", "after", "again", "also", "among", "because", "before", "being", "between",
+        "could", "during", "every", "first", "from", "have", "into", "itself", "more", "most",
+        "other", "over", "should", "some", "such", "than", "that", "their", "there", "these",
+        "they", "this", "those", "through", "under", "until", "using", "very", "were", "what",
+        "when", "where", "which", "while", "with", "would", "your", "therefore", "however",
+        "because", "between", "within", "without", "using", "used", "based", "result", "results",
+        "method", "methods", "study", "studies", "paper", "figure", "table", "abstract",
+        "introduction", "discussion", "conclusion", "references", "برای", "چگونه", "درباره",
+        "است", "هست", "این", "آنها", "شود", "شده", "کردن", "برای", "همچنین", "میباشد",
+    }
+    document_paths = sorted(
+        RESEARCH_DIR.glob("*/document.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    ) if RESEARCH_DIR.is_dir() else []
+    for path in document_paths[:max_documents]:
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            document_id = str(metadata.get("document_id", path.parent.name))
+            if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                continue
+            filename = str(metadata.get("filename", "research.pdf"))
+            sections = stored.get("sections", []) if isinstance(stored.get("sections", []), list) else []
+            pages = stored.get("pages", []) if isinstance(stored.get("pages", []), list) else []
+            processed_documents.append(document_id)
+            for page in pages:
+                if not isinstance(page, dict):
+                    continue
+                content = str(page.get("text", "")).strip()
+                if not content:
+                    continue
+                page_number = int(page.get("page_number", 1) or 1)
+                section_name = next((
+                    str(section.get("heading")) for section in sections
+                    if isinstance(section, dict)
+                    and int(section.get("page_start", 1) or 1) <= page_number
+                    <= int(section.get("page_end", section.get("page_start", 1)) or 1)
+                ), None)
+                tokens = [
+                    token.casefold() for token in re.findall(r"[^\\W_]+", content, flags=re.UNICODE)
+                    if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
+                ]
+                frequencies: dict[str, int] = {}
+                for token in tokens:
+                    frequencies[token] = frequencies.get(token, 0) + 1
+                selected_terms = sorted(frequencies, key=lambda term: (-frequencies[term], term))[:12]
+                page_keys = []
+                for term in selected_terms:
+                    key = add_node(term, "research_paper", {
+                        "document_id": document_id,
+                        "filename": filename,
+                        "page_number": page_number,
+                        "section": section_name,
+                        "source": "research PDF",
+                        "text": content[:700],
+                    }, document_id)
+                    if key:
+                        page_keys.append(key)
+                page_evidence = {
+                    "source_type": "research_paper",
+                    "document_id": document_id,
+                    "filename": filename,
+                    "page_number": page_number,
+                    "section": section_name,
+                    "source": "research PDF",
+                    "text": content[:700],
+                }
+                for left_index, left in enumerate(sorted(set(page_keys))):
+                    for right in sorted(set(page_keys))[left_index + 1:]:
+                        add_edge(left, right, "co-mentioned-on-research-page", page_evidence)
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            continue
+
+    ranked_nodes = sorted(
+        nodes_by_label.values(),
+        key=lambda item: (
+            -len(item["source_types"]),
+            -len(item["job_ids"]) - len(item["document_ids"]),
+            -item["mentions"],
+            item["label"].casefold(),
+        ),
+    )[:max_concepts]
+    included_ids = {item["id"] for item in ranked_nodes}
+    ranked_edges = [
+        edge for edge in edges_by_key.values()
+        if edge["source"] in included_ids and edge["target"] in included_ids
+    ]
+    ranked_edges.sort(key=lambda item: (-item["weight"], item["id"]))
+    nodes = [{
+        **{key: value for key, value in item.items() if key not in {"source_types", "job_ids", "document_ids"}},
+        "source_types": sorted(item["source_types"]),
+        "job_ids": sorted(item["job_ids"]),
+        "document_ids": sorted(item["document_ids"]),
+        "lecture_count": len(item["job_ids"]),
+        "research_document_count": len(item["document_ids"]),
+        "cross_source": len(item["source_types"]) > 1,
+    } for item in ranked_nodes]
+    return {
+        "scope": "learner_lectures_and_research_library",
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(lecture_candidates),
+        "processed_document_count": len(processed_documents),
+        "available_document_count": len(document_paths),
+        "processed_job_ids": processed_job_ids,
+        "processed_document_ids": processed_documents,
+        "nodes": nodes,
+        "edges": ranked_edges[:400],
+        "concept_count": len(nodes),
+        "relationship_count": min(len(ranked_edges), 400),
+        "cross_source_concept_count": sum(1 for node in nodes if node["cross_source"]),
+        "method": "exact_label_merge_with_source_unit_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Lecture concept labels reuse the existing extractive flashcard heuristic; paper terms are frequent page-level tokens, not validated scientific concepts.",
+            "Cross-source matches use case-insensitive exact labels only; synonyms, translations, abbreviations, and scientific equivalence are not inferred.",
+            "Edges indicate co-mentions in one lecture segment or one PDF page only; they do not establish causality, hierarchy, or semantic relationships.",
+            "Research-page term extraction may include generic or noisy tokens; inspect filename, page, section, and excerpt before relying on a match.",
+            "Scanned or image-only PDF pages without extracted text are not represented.",
+        ],
+    }
+
 
 
 @app.get("/api/v1/learning-analytics")
