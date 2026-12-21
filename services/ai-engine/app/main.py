@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import math
 import os
+import re
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import shutil
 import subprocess
 import uuid
@@ -11,14 +17,23 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, Field
+from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from app.document_ingestion import DOCUMENTS_DIR, router as document_router
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.getenv("AI_STUDENT_DATA_DIR", str(APP_ROOT / "data"))).resolve()
 UPLOAD_DIR = DATA_ROOT / "uploads"
 JOB_DIR = DATA_ROOT / "jobs"
+RESEARCH_DIR = DATA_ROOT / "research"
+MAX_RESEARCH_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
+MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
 MAX_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
+SEMANTIC_MODEL_NAME = os.getenv("AI_STUDENT_SEMANTIC_MODEL", "intfloat/multilingual-e5-small")
+SEMANTIC_SEARCH_ENABLED = os.getenv("AI_STUDENT_SEMANTIC_SEARCH", "false").strip().lower() in {"1", "true", "yes", "on"}
+_RESEARCH_VECTOR_CACHE: tuple[str, list[list[float]]] | None = None
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 app = FastAPI(
@@ -26,6 +41,7 @@ app = FastAPI(
     description="Local-first API for multimodal learning workflows.",
     version="0.1.0",
 )
+app.include_router(document_router)
 
 # Local development only. Production origins must be explicitly configured.
 allowed_origins = [
@@ -40,6 +56,560 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+
+
+_RESEARCH_SECTION_HEADINGS = {
+    "abstract": "Abstract",
+    "introduction": "Introduction",
+    "background": "Introduction",
+    "methods": "Methods",
+    "materials and methods": "Methods",
+    "methodology": "Methods",
+    "results": "Results",
+    "discussion": "Discussion",
+    "conclusion": "Conclusion",
+    "conclusions": "Conclusion",
+    "limitations": "Limitations",
+    "references": "References",
+}
+
+
+def extract_research_sections(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detect explicit standalone paper headings while retaining page provenance."""
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for page in pages:
+        page_number = int(page.get("page_number", 0) or 0)
+        for raw_line in str(page.get("text", "")).splitlines():
+            line = raw_line.strip()
+            normalized = " ".join(line.casefold().replace("&", "and").split())
+            heading = _RESEARCH_SECTION_HEADINGS.get(normalized)
+            if heading:
+                if current is not None:
+                    current["text"] = "\n".join(current.pop("_lines")).strip()
+                    sections.append(current)
+                current = {
+                    "heading": heading,
+                    "heading_as_found": line,
+                    "page_start": page_number,
+                    "page_end": page_number,
+                    "detection_method": "standalone_heading_heuristic",
+                    "_lines": [],
+                }
+            elif current is not None and line:
+                current["_lines"].append(line)
+                current["page_end"] = page_number
+    if current is not None:
+        current["text"] = "\n".join(current.pop("_lines")).strip()
+        if current["text"]:
+            sections.append(current)
+    return [section for section in sections if section.get("text")]
+
+
+def _research_document_path(document_id: str) -> Path:
+    if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+        raise HTTPException(status_code=400, detail="Invalid research document ID.")
+    return RESEARCH_DIR / document_id / "document.json"
+
+
+def _load_research_document(document_id: str) -> dict[str, Any]:
+    path = _research_document_path(document_id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Research document was not found.")
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored research document is invalid.") from exc
+    if not isinstance(stored, dict):
+        raise HTTPException(status_code=500, detail="Stored research document is invalid.")
+    return stored
+
+
+def _validate_research_selection(document_ids: str) -> list[str]:
+    ids = [item.strip() for item in document_ids.split(",") if item.strip()]
+    if not 2 <= len(ids) <= 10:
+        raise HTTPException(status_code=422, detail="Select between 2 and 10 research documents.")
+    for document_id in ids:
+        if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+            raise HTTPException(status_code=400, detail="One or more research document IDs are invalid.")
+    return ids
+
+
+def _research_sentences(text: str) -> list[str]:
+    import re
+    return [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+
+
+def _research_evidence_item(sentence: str, section: dict[str, Any], pages: list[dict[str, Any]]) -> dict[str, Any]:
+    import re
+    normalized = lambda value: " ".join(re.findall(r"\w+", value.casefold()))
+    needle = normalized(sentence)
+    match = next((page for page in pages if needle and needle in normalized(str(page.get("text", "")))), None)
+    item = {
+        "section": section.get("heading"),
+        "page_start": int(section.get("page_start", 1) or 1),
+        "page_end": int(section.get("page_end", section.get("page_start", 1)) or 1),
+        "text": sentence,
+    }
+    if match is not None:
+        item["page_start"] = item["page_end"] = int(match.get("page_number", item["page_start"]))
+        item["page_match_method"] = "exact_normalized_text_match"
+    else:
+        item["page_match_method"] = "section_range_fallback"
+    return item
+
+
+def _build_research_evidence_matrix(document: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    import re
+    patterns = {
+        "study_design": r"\b(prospective|retrospective|randomi[sz]ed|cohort|case[- ]control|cross[- ]sectional|phase [1-4]|systematic review|meta-analysis)\b",
+        "population": r"\b(patients?|participants?|subjects?|children|adults|donors?|recipients?)\b",
+        "intervention": r"\b(received|treated|infusion|administered|transplantation|therapy|intervention|cells? were)\b",
+        "comparator": r"\b(control group|placebo|standard of care|comparator|compared with|versus|\bvs\.?)\b",
+        "outcomes": r"\b(primary endpoint|secondary endpoint|overall response|progression[- ]free survival|overall survival|event[- ]free survival|adverse events?|outcome)\b",
+        "results": r"\b(hazard ratio|confidence interval|increased|decreased|improved|reduced|response rate|survival|viability)\b",
+        "limitations": r"\b(limitation|small sample|single[- ]center|single[- ]centre|bias|underpowered|however)\b",
+    }
+    matrix: dict[str, list[dict[str, Any]]] = {}
+    pages = document.get("pages", []) if isinstance(document.get("pages", []), list) else []
+    for section in document.get("sections", []) if isinstance(document.get("sections", []), list) else []:
+        if not isinstance(section, dict):
+            continue
+        for sentence in _research_sentences(str(section.get("text", ""))):
+            for category, pattern in patterns.items():
+                if re.search(pattern, sentence, flags=re.IGNORECASE):
+                    matrix.setdefault(category, []).append(_research_evidence_item(sentence, section, pages))
+    return matrix
+
+
+@app.post("/api/v1/research/documents")
+async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, Any]:
+    filename = Path(file.filename or "research.pdf").name
+    if Path(filename).suffix.lower() != ".pdf":
+        await file.close()
+        raise HTTPException(status_code=415, detail="Only PDF research documents are supported.")
+    raw = await file.read(MAX_RESEARCH_BYTES + 1)
+    await file.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="The uploaded PDF is empty.")
+    if len(raw) > MAX_RESEARCH_BYTES:
+        raise HTTPException(status_code=413, detail="The PDF exceeds the configured upload limit.")
+    if not raw.startswith(b"%PDF-"):
+        raise HTTPException(status_code=422, detail="The uploaded file does not have a valid PDF signature.")
+    try:
+        reader = PdfReader(io.BytesIO(raw), strict=False)
+        if getattr(reader, "is_encrypted", False):
+            raise HTTPException(status_code=422, detail="Encrypted PDFs are not supported.")
+        page_count = len(reader.pages)
+        if page_count > MAX_RESEARCH_PAGES:
+            raise HTTPException(status_code=413, detail="The PDF exceeds the configured page limit.")
+        pages = []
+        for page_number, page in enumerate(reader.pages, start=1):
+            extracted = page.extract_text() or ""
+            extracted = str(extracted).strip()
+            pages.append({
+                "page_number": page_number,
+                "text": extracted,
+                "character_count": len(extracted),
+                "extraction_status": "text_extracted" if extracted else "no_text_detected",
+            })
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="The PDF could not be parsed.") from exc
+    searchable_pages = sum(1 for page in pages if page["text"])
+    document_id = uuid.uuid4().hex
+    metadata = {
+        "document_id": document_id,
+        "filename": filename,
+        "format": "pdf",
+        "file_size_bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "page_count": page_count,
+        "searchable_pages": searchable_pages,
+        "scanned_or_empty_pages": page_count - searchable_pages,
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "extraction_method": "pypdf",
+        "cloud_processing": False,
+    }
+    document = {
+        "metadata": metadata,
+        "pages": pages,
+        "sections": extract_research_sections(pages),
+        "limitations": [
+            "Text extraction does not OCR scanned or image-only pages.",
+            "Section headings are detected heuristically and may not match nonstandard paper layouts.",
+            "Extracted text and evidence categories require verification against the original PDF.",
+        ],
+    }
+    directory = RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=False)
+    (directory / "document.json").write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"status": "indexed", **metadata}
+
+
+@app.get("/api/v1/research/documents")
+def list_research_documents() -> dict[str, Any]:
+    documents = []
+    if RESEARCH_DIR.is_dir():
+        for path in RESEARCH_DIR.glob("*/document.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                metadata = stored.get("metadata")
+                if isinstance(metadata, dict):
+                    documents.append(metadata)
+            except (OSError, json.JSONDecodeError, AttributeError):
+                continue
+    documents.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    return {"documents": documents, "count": len(documents), "cloud_processing": False}
+
+
+@app.get("/api/v1/research/documents/{document_id}")
+def read_research_document(document_id: str) -> dict[str, Any]:
+    return {**_load_research_document(document_id), "cloud_processing": False}
+
+
+@lru_cache(maxsize=1)
+def _load_research_embedding_model() -> Any:
+    from fastembed import TextEmbedding
+    return TextEmbedding(model_name=SEMANTIC_MODEL_NAME)
+
+
+def _semantic_search_scores(query: str, corpus: list[dict[str, Any]]) -> tuple[list[float] | None, str | None]:
+    global _RESEARCH_VECTOR_CACHE
+    if not SEMANTIC_SEARCH_ENABLED:
+        return None, "disabled_by_configuration"
+    try:
+        model = _load_research_embedding_model()
+        digest = hashlib.sha256()
+        for item in corpus:
+            digest.update(str(item.get("document_id", "")).encode("utf-8"))
+            digest.update(b"zero")
+            digest.update(str(item.get("location", "")).encode("utf-8"))
+            digest.update(b"zero")
+            digest.update(str(item.get("text", "")).encode("utf-8"))
+        fingerprint = digest.hexdigest()
+        if _RESEARCH_VECTOR_CACHE is None or _RESEARCH_VECTOR_CACHE[0] != fingerprint:
+            vectors = [[float(value) for value in vector] for vector in model.embed([f"passage: {item['text']}" for item in corpus])]
+            if len(vectors) != len(corpus):
+                return None, "embedding_count_mismatch"
+            _RESEARCH_VECTOR_CACHE = (fingerprint, vectors)
+        query_vector = [float(value) for value in next(iter(model.query_embed(f"query: {query}")))]
+        scores = []
+        for vector in _RESEARCH_VECTOR_CACHE[1]:
+            if len(vector) != len(query_vector):
+                return None, "embedding_dimension_mismatch"
+            dot = sum(a * b for a, b in zip(query_vector, vector))
+            qnorm = math.sqrt(sum(value * value for value in query_vector))
+            vnorm = math.sqrt(sum(value * value for value in vector))
+            scores.append(dot / (qnorm * vnorm) if qnorm and vnorm else 0.0)
+        return scores, None
+    except ImportError:
+        return None, "optional_fastembed_dependency_missing"
+    except Exception as exc:
+        return None, f"local_embedding_unavailable:{type(exc).__name__}"
+
+
+@app.get("/api/v1/research/search")
+def search_research_documents(
+    q: str = Query(..., min_length=2, max_length=120),
+    max_results: int = Query(20, ge=1, le=100),
+    mode: str = Query("bm25", pattern="^(bm25|hybrid)$"),
+) -> dict[str, Any]:
+    """Search extracted PDF and Office text with BM25 and optional local semantic reranking."""
+    query = q.strip()
+    query_terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query.casefold(), flags=re.UNICODE)))
+    if not query_terms:
+        raise HTTPException(status_code=422, detail="Search query must contain at least one searchable word.")
+
+    corpus: list[dict[str, Any]] = []
+    if RESEARCH_DIR.is_dir():
+        for path in RESEARCH_DIR.glob("*/document.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(stored, dict):
+                    continue
+                metadata = stored.get("metadata", {})
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                sections = stored.get("sections", [])
+                if not isinstance(sections, list):
+                    sections = []
+                for page in stored.get("pages", []):
+                    if not isinstance(page, dict):
+                        continue
+                    content = str(page.get("text", "")).strip()
+                    tokens = re.findall(r"[^\W_]+", content.casefold(), flags=re.UNICODE)
+                    if not tokens:
+                        continue
+                    page_number = int(page.get("page_number", 1) or 1)
+                    section_name = next((
+                        str(section.get("heading")) for section in sections
+                        if isinstance(section, dict)
+                        and int(section.get("page_start", 1) or 1) <= page_number
+                        <= int(section.get("page_end", section.get("page_start", 1)) or 1)
+                    ), None)
+                    corpus.append({
+                        "document_id": metadata.get("document_id", path.parent.name),
+                        "filename": metadata.get("filename", "research.pdf"),
+                        "format": "pdf",
+                        "source_type": "research_pdf",
+                        "location": f"page {page_number}",
+                        "page_number": page_number,
+                        "section": section_name,
+                        "office_source_type": None,
+                        "source_index": None,
+                        "row_index": None,
+                        "shape_index": None,
+                        "text": content,
+                        "tokens": tokens,
+                    })
+                    if len(corpus) >= 10000:
+                        break
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+                continue
+            if len(corpus) >= 10000:
+                break
+
+    if len(corpus) < 10000 and DOCUMENTS_DIR.is_dir():
+        for path in DOCUMENTS_DIR.glob("*.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(stored, dict):
+                    continue
+                metadata = stored.get("metadata", {})
+                blocks = stored.get("blocks", [])
+                if not isinstance(metadata, dict) or not isinstance(blocks, list):
+                    continue
+                for block in blocks:
+                    if not isinstance(block, dict):
+                        continue
+                    content = str(block.get("text", "")).strip()
+                    tokens = re.findall(r"[^\W_]+", content.casefold(), flags=re.UNICODE)
+                    if not tokens:
+                        continue
+                    source_type = str(block.get("source_type", ""))
+                    source_index = block.get("source_index")
+                    row_index = block.get("row_index")
+                    shape_index = block.get("shape_index")
+                    if source_type == "paragraph":
+                        location = f"paragraph {source_index or '—'}"
+                    elif source_type == "table_row":
+                        location = f"table {source_index or '—'}, row {row_index or '—'}"
+                    elif source_type == "slide_text":
+                        location = f"slide {source_index or '—'}, shape {shape_index or '—'}"
+                    elif source_type == "slide_table_row":
+                        location = f"slide {source_index or '—'}, shape {shape_index or '—'}, row {row_index or '—'}"
+                    else:
+                        location = "Office document block"
+                    corpus.append({
+                        "document_id": metadata.get("document_id", path.stem),
+                        "filename": metadata.get("filename", path.stem),
+                        "format": metadata.get("format", Path(str(metadata.get("filename", path.name))).suffix.lstrip(".").lower()),
+                        "source_type": "office_document",
+                        "location": location,
+                        "page_number": None,
+                        "section": block.get("heading_level"),
+                        "office_source_type": source_type,
+                        "source_index": source_index,
+                        "row_index": row_index,
+                        "shape_index": shape_index,
+                        "text": content,
+                        "tokens": tokens,
+                    })
+                    if len(corpus) >= 10000:
+                        break
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+                continue
+            if len(corpus) >= 10000:
+                break
+
+    if not corpus:
+        return {
+            "query": query, "results": [], "count": 0,
+            "method": "local_bm25_hybrid_library_search",
+            "corpus_units": 0, "cloud_processing": False,
+            "limitations": [
+                "BM25 is lexical retrieval, not semantic or embedding-based retrieval.",
+                "Only extracted text is searchable; scanned PDF images, embedded Office images and speaker notes are excluded.",
+            ],
+        }
+
+    for item in corpus:
+        frequencies: dict[str, int] = {}
+        for token in item["tokens"]:
+            frequencies[token] = frequencies.get(token, 0) + 1
+        item["term_frequencies"] = frequencies
+    corpus_size = len(corpus)
+    average_length = sum(len(item["tokens"]) for item in corpus) / corpus_size or 1.0
+    document_frequency = {
+        term: sum(1 for item in corpus if item["term_frequencies"].get(term, 0) > 0)
+        for term in query_terms
+    }
+    inverse_document_frequency = {
+        term: math.log(1.0 + (corpus_size - frequency + 0.5) / (frequency + 0.5))
+        for term, frequency in document_frequency.items()
+    }
+    ranked: list[tuple[float, dict[str, Any], list[str]]] = []
+    k1, b = 1.5, 0.75
+    for item in corpus:
+        length = len(item["tokens"])
+        score = 0.0
+        matched_terms = []
+        for term in query_terms:
+            frequency = item["term_frequencies"].get(term, 0)
+            if not frequency:
+                continue
+            matched_terms.append(term)
+            denominator = frequency + k1 * (1.0 - b + b * length / average_length)
+            score += inverse_document_frequency[term] * (frequency * (k1 + 1.0)) / denominator
+        if score <= 0:
+            continue
+        if query.casefold() in item["text"].casefold():
+            score *= 1.15
+        ranked.append((score, item, matched_terms))
+
+    ranked.sort(key=lambda entry: (
+        -entry[0],
+        str(entry[1]["filename"]).casefold(),
+        str(entry[1]["location"]),
+    ))
+    semantic_scores: list[float] | None = None
+    semantic_fallback_reason: str | None = None
+    retrieval_mode = "bm25"
+    hybrid_ranked = []
+    if mode == "hybrid":
+        semantic_scores, semantic_fallback_reason = _semantic_search_scores(query, corpus)
+        if semantic_scores is not None:
+            retrieval_mode = "hybrid_bm25_semantic_rrf"
+            bm25_rank = {id(item): rank for rank, (_, item, _) in enumerate(ranked, start=1)}
+            semantic_order = sorted(range(len(corpus)), key=lambda i: -semantic_scores[i])
+            semantic_rank = {index: rank for rank, index in enumerate(semantic_order, start=1)}
+            bm25_values = {id(item): score for score, item, _ in ranked}
+            matched_values = {id(item): terms for _, item, terms in ranked}
+            for index, item in enumerate(corpus):
+                lexical_rank = bm25_rank.get(id(item), len(corpus) + index + 1)
+                fused = 1.0 / (60 + lexical_rank) + 1.0 / (60 + semantic_rank[index])
+                hybrid_ranked.append((fused, item, matched_values.get(id(item), []), semantic_scores[index], bm25_values.get(id(item), 0.0)))
+            hybrid_ranked.sort(key=lambda entry: -entry[0])
+    if retrieval_mode == "hybrid_bm25_semantic_rrf":
+        selected = hybrid_ranked[:max_results]
+    else:
+        selected = [(score, item, terms, None, score) for score, item, terms in ranked[:max_results]]
+    results = []
+    for score, item, matched_terms, semantic_score, bm25_score in selected:
+        content = item["text"]
+        positions = [content.casefold().find(term) for term in matched_terms]
+        positions = [position for position in positions if position >= 0]
+        position = min(positions) if positions else 0
+        left, right = max(0, position - 180), min(len(content), position + 260)
+        results.append({
+            "document_id": item["document_id"],
+            "filename": item["filename"],
+            "format": item["format"],
+            "source_type": item["source_type"],
+            "page_number": item["page_number"],
+            "section": item["section"],
+            "office_source_type": item["office_source_type"],
+            "source_index": item["source_index"],
+            "row_index": item["row_index"],
+            "shape_index": item["shape_index"],
+            "evidence_location": item["location"],
+            "excerpt": ("…" if left else "") + content[left:right] + ("…" if right < len(content) else ""),
+            "match_count_on_page": len(matched_terms),
+            "matched_terms": matched_terms,
+            "score": round(score, 6),
+            "bm25_score": round(bm25_score, 6),
+            "semantic_score": round(semantic_score, 6) if semantic_score is not None else None,
+            "match_type": "hybrid_semantic" if semantic_score is not None else "bm25_lexical",
+        })
+    return {
+        "query": query,
+        "results": results,
+        "count": len(results),
+        "corpus_units": corpus_size,
+        "method": "local_bm25_hybrid_library_search",
+        "retrieval_mode": retrieval_mode,
+        "semantic_enabled": semantic_scores is not None,
+        "semantic_model": SEMANTIC_MODEL_NAME if semantic_scores is not None else None,
+        "semantic_fallback_reason": semantic_fallback_reason,
+        "cloud_processing": False,
+        "limitations": [
+            "BM25 is lexical retrieval, not semantic or embedding-based retrieval; related concepts without shared terms may not match.",
+            "Only extracted text is searchable; scanned PDF images, embedded Office images and speaker notes are excluded.",
+            "Scores rank matches within this indexed corpus and are not probabilities or measures of scientific evidence quality.",
+        ],
+    }
+
+
+@app.get("/api/v1/research/compare")
+def compare_research_documents(document_ids: str = Query(...)) -> dict[str, Any]:
+    ids = _validate_research_selection(document_ids)
+    documents = []
+    for document_id in ids:
+        stored = _load_research_document(document_id)
+        sections_by_heading: dict[str, list[dict[str, Any]]] = {}
+        for section in stored.get("sections", []):
+            sections_by_heading.setdefault(str(section.get("heading", "Other")), []).append(section)
+        documents.append({
+            "document_id": document_id,
+            "filename": stored.get("metadata", {}).get("filename", "research.pdf"),
+            "sections": sections_by_heading,
+        })
+    return {
+        "document_count": len(documents),
+        "documents": documents,
+        "limitations": ["This comparison aligns extracted sections only; it does not judge study quality or synthesize scientific conclusions."],
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/research/evidence-matrix/{document_id}")
+def research_evidence_matrix(document_id: str) -> dict[str, Any]:
+    stored = _load_research_document(document_id)
+    matrix = _build_research_evidence_matrix(stored)
+    metadata = stored.get("metadata", {})
+    limitations = [
+        "These are keyword-triggered excerpts, not validated study annotations.",
+        "Absent fields indicate that no matching text was detected; an absent field is not proof that the information is absent from the paper.",
+        "Page numbers use exact normalized text matching when possible; otherwise section page ranges are used.",
+    ]
+    return {
+        "document_id": document_id,
+        "filename": metadata.get("filename", "research.pdf"),
+        "matrix": matrix,
+        "evidence_count": sum(len(items) for items in matrix.values()),
+        "limitations": limitations,
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/research/evidence-compare")
+def compare_research_evidence(document_ids: str = Query(...)) -> dict[str, Any]:
+    ids = _validate_research_selection(document_ids)
+    categories: dict[str, list[dict[str, Any]]] = {}
+    for document_id in ids:
+        stored = _load_research_document(document_id)
+        metadata = stored.get("metadata", {})
+        matrix = _build_research_evidence_matrix(stored)
+        for category, items in matrix.items():
+            for item in items:
+                categories.setdefault(category, []).append({
+                    **item,
+                    "document_id": document_id,
+                    "filename": metadata.get("filename", "research.pdf"),
+                })
+    return {
+        "document_count": len(ids),
+        "evidence_count": sum(len(items) for items in categories.values()),
+        "categories": categories,
+        "limitations": [
+            "Evidence excerpts remain separate by document; No pooled effect or combined scientific conclusion is calculated.",
+            "Keyword categories are not validated study annotations.",
+        ],
+        "cloud_processing": False,
+    }
 
 
 def ensure_workspace() -> None:
@@ -887,6 +1457,1067 @@ def export_lecture_notes(job_id: str):
         headers={"Content-Disposition": f'attachment; filename="ai-student-{job_id}.md"'},
     )
 
+
+@app.get("/api/v1/videos/{job_id}/flashcards")
+def generate_extractive_flashcards(job_id: str, limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+    """Create transparent, extractive cloze cards from saved lecture text."""
+    import re
+
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [p for p in job_dir.glob("source.*") if p.suffix.lower() in ALLOWED_EXTENSIONS] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    entries: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for segment in transcript.get("segments", []):
+                content = str(segment.get("text", "")).strip()
+                if content:
+                    entries.append({"timestamp_seconds": float(segment["start"]), "source": "transcript", "source_label": "Speech transcript", "text": content})
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for item in ocr_output.get("results", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    entries.append({"timestamp_seconds": float(item["timestamp_seconds"]), "source": "ocr", "source_label": "Slide text (OCR)", "text": content, "frame": item.get("frame")})
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored transcript or OCR data is invalid and cannot produce flashcards.") from exc
+
+    if not entries:
+        raise HTTPException(status_code=409, detail="Process lecture audio or slides before generating flashcards.")
+
+    stop_words = {
+        "about", "after", "again", "also", "among", "because", "before", "being", "between",
+        "could", "during", "every", "first", "from", "have", "into", "itself", "more", "most",
+        "other", "over", "should", "some", "such", "than", "that", "their", "there", "these",
+        "they", "this", "those", "through", "under", "until", "using", "very", "were", "what",
+        "when", "where", "which", "while", "with", "would", "your", "برای", "چگونه", "درباره",
+        "است", "هست", "این", "آنها", "شود", "شده", "کردن",
+    }
+    cards: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in sorted(entries, key=lambda item: item["timestamp_seconds"]):
+        for sentence in re.split(r"(?<=[.!?؟])\s+|\n+", entry["text"]):
+            sentence = sentence.strip(" \t-•")
+            words = re.findall(r"[^\W_]+", sentence, flags=re.UNICODE)
+            if len(words) < 6 or len(sentence) < 35:
+                continue
+            candidates = [w for w in words if len(w) >= 5 and w.casefold() not in stop_words and not w.isdigit()]
+            if not candidates:
+                continue
+            answer = max(candidates, key=lambda w: (len(w), -words.index(w)))
+            key = (entry["source"], sentence.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            cloze = re.sub(re.escape(answer), "_____", sentence, count=1, flags=re.IGNORECASE)
+            seconds = max(0, int(entry["timestamp_seconds"]))
+            timestamp = f"{seconds // 3600:02d}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}"
+            cards.append({
+                "card_id": f"card-{hashlib.sha1((entry['source'] + '|' + sentence.casefold()).encode('utf-8')).hexdigest()[:16]}",
+                "question": f"Complete the statement: {cloze}",
+                "answer": answer,
+                "source": entry["source"],
+                "source_label": entry["source_label"],
+                "timestamp_seconds": entry["timestamp_seconds"],
+                "timestamp": timestamp,
+                "evidence": sentence,
+                "frame": entry.get("frame"),
+                "generation_method": "extractive_cloze",
+            })
+            if len(cards) >= limit:
+                break
+        if len(cards) >= limit:
+            break
+
+    return {
+        "job_id": job_id,
+        "status": "generated" if cards else "insufficient_text",
+        "generation_method": "extractive_cloze",
+        "card_count": len(cards),
+        "cards": cards,
+        "cloud_processing": False,
+        "limitation": "Cards are mechanically extracted from transcript/OCR sentences, not AI-validated questions. Review each answer and source timestamp; speech recognition and OCR may contain errors.",
+    }
+
+
+class FlashcardReviewRequest(BaseModel):
+    card_id: str = Field(min_length=1, max_length=64)
+    rating: int = Field(ge=0, le=3)
+
+
+class QuizAttemptRequest(BaseModel):
+    quiz_id: str = Field(min_length=1, max_length=80)
+    selected_option_index: int = Field(ge=0, le=3)
+
+
+class TutorRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    session_id: str | None = Field(default=None, min_length=32, max_length=32)
+    include_research: bool = False
+
+
+def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
+    cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+    unique_answers = sorted({str(card["answer"]).strip() for card in cards if str(card["answer"]).strip()}, key=str.casefold)
+    quiz: list[dict[str, Any]] = []
+    for card in cards:
+        correct = str(card["answer"]).strip()
+        distractors = [item for item in unique_answers if item.casefold() != correct.casefold()]
+        distractors.sort(key=lambda item: hashlib.sha1(f"{card['card_id']}|{item.casefold()}".encode("utf-8")).hexdigest())
+        options = [correct, *distractors[:3]]
+        if len(options) < 2:
+            continue
+        options.sort(key=lambda item: hashlib.sha1(f"{card['card_id']}|option|{item.casefold()}".encode("utf-8")).hexdigest())
+        correct_index = next(index for index, option in enumerate(options) if option.casefold() == correct.casefold())
+        quiz.append({
+            "quiz_id": f"quiz-{card['card_id']}",
+            "card_id": card["card_id"],
+            "question": card["question"].replace("Complete the statement:", "Which term best completes the statement:"),
+            "options": options,
+            "correct_option_index": correct_index,
+            "correct_answer": correct,
+            "evidence": card["evidence"],
+            "source": card["source"],
+            "source_label": card["source_label"],
+            "timestamp_seconds": card["timestamp_seconds"],
+            "timestamp": card["timestamp"],
+        })
+        if len(quiz) >= limit:
+            break
+    return quiz
+
+
+@app.get("/api/v1/videos/{job_id}/knowledge-graph")
+def build_lecture_knowledge_graph(
+    job_id: str,
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Build a transparent co-occurrence graph from terms and source excerpts.
+
+    Edges mean only that two extracted terms occur in the same transcript/OCR
+    segment. They do not imply causality, hierarchy, or semantic equivalence.
+    """
+    import re
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [p for p in job_dir.glob("source.*") if p.suffix.lower() in ALLOWED_EXTENSIONS] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+    if not cards:
+        raise HTTPException(status_code=409, detail="Process lecture audio or slides before building a knowledge graph.")
+
+    concept_counts: dict[str, dict[str, Any]] = {}
+    for card in cards:
+        term = str(card["answer"]).strip()
+        key = term.casefold()
+        if not key:
+            continue
+        node = concept_counts.setdefault(key, {
+            "id": "concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+            "label": term,
+            "mentions": 0,
+            "sources": set(),
+            "evidence": [],
+        })
+        node["mentions"] += 1
+        node["sources"].add(card["source"])
+        if len(node["evidence"]) < 3:
+            node["evidence"].append({
+                "timestamp_seconds": card["timestamp_seconds"],
+                "source": card["source_label"],
+                "text": card["evidence"][:700],
+                "frame": card.get("frame"),
+            })
+
+    ranked = sorted(concept_counts.values(), key=lambda n: (-n["mentions"], n["label"].casefold()))[:max_concepts]
+    selected = {n["label"].casefold(): n for n in ranked}
+    evidence_segments: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for item in transcript.get("segments", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    evidence_segments.append({"timestamp_seconds": float(item["start"]), "source": "speech transcript", "text": content})
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for item in ocr.get("results", []):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    evidence_segments.append({"timestamp_seconds": float(item["timestamp_seconds"]), "source": "slide OCR", "text": content, "frame": item.get("frame")})
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored lecture evidence is invalid.") from exc
+
+    edge_map: dict[tuple[str, str], dict[str, Any]] = {}
+    for segment in evidence_segments:
+        lowered = segment["text"].casefold()
+        present = [key for key in selected if re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", lowered)]
+        present = sorted(set(present))
+        for left_index, left in enumerate(present):
+            for right in present[left_index + 1:]:
+                pair = (left, right)
+                edge = edge_map.setdefault(pair, {
+                    "id": "edge-" + hashlib.sha1((left + "|" + right).encode("utf-8")).hexdigest()[:14],
+                    "source": selected[left]["id"],
+                    "target": selected[right]["id"],
+                    "relation": "co-mentioned",
+                    "evidence": [],
+                    "weight": 0,
+                })
+                edge["weight"] += 1
+                if len(edge["evidence"]) < 3:
+                    edge["evidence"].append({
+                        "timestamp_seconds": segment["timestamp_seconds"],
+                        "source": segment["source"],
+                        "text": segment["text"][:700],
+                        "frame": segment.get("frame"),
+                    })
+
+    nodes = [{
+        **{key: value for key, value in node.items() if key != "sources"},
+        "sources": sorted(node["sources"]),
+    } for node in ranked]
+    edges = sorted(edge_map.values(), key=lambda e: (-e["weight"], e["id"]))[:200]
+    return {
+        "job_id": job_id,
+        "status": "generated",
+        "nodes": nodes,
+        "edges": edges,
+        "concept_count": len(nodes),
+        "relationship_count": len(edges),
+        "method": "extractive_term_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Concept labels are extracted mechanically from lecture text and may include noisy OCR or speech-recognition terms.",
+            "A co-mentioned edge means only that both terms appeared in the same source segment; it does not establish a causal, hierarchical, or semantic relationship.",
+            "This first graph covers one lecture only and does not yet merge concepts across documents or learner sessions.",
+        ],
+    }
+
+
+
+
+@app.get("/api/v1/knowledge-graph")
+def build_learner_knowledge_graph(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Merge per-lecture extracted concepts while preserving lecture provenance."""
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    nodes_by_label: dict[str, dict[str, Any]] = {}
+    edges_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+    processed_job_ids: list[str] = []
+    for folder in candidates[:max_jobs]:
+        job_id = folder.name
+        try:
+            graph = build_lecture_knowledge_graph(job_id, max_concepts=max_concepts)
+        except HTTPException as exc:
+            if exc.status_code in {404, 409}:
+                continue
+            raise
+        processed_job_ids.append(job_id)
+        local_labels: dict[str, str] = {}
+        for node in graph.get("nodes", []):
+            label = str(node.get("label", "")).strip()
+            key = label.casefold()
+            if not key:
+                continue
+            local_labels[str(node.get("id"))] = key
+            merged = nodes_by_label.setdefault(key, {
+                "id": "learner-concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+                "label": label,
+                "mentions": 0,
+                "job_ids": set(),
+                "sources": set(),
+                "evidence": [],
+            })
+            merged["mentions"] += int(node.get("mentions", 0) or 0)
+            merged["job_ids"].add(job_id)
+            merged["sources"].update(node.get("sources", []))
+            for evidence in node.get("evidence", []):
+                if len(merged["evidence"]) < 12:
+                    merged["evidence"].append({"job_id": job_id, **evidence})
+        for edge in graph.get("edges", []):
+            left = local_labels.get(str(edge.get("source")))
+            right = local_labels.get(str(edge.get("target")))
+            if not left or not right or left == right:
+                continue
+            pair = tuple(sorted((left, right)))
+            merged_edge = edges_by_pair.setdefault(pair, {
+                "id": "learner-edge-" + hashlib.sha1("|".join(pair).encode("utf-8")).hexdigest()[:14],
+                "source": nodes_by_label[left]["id"],
+                "target": nodes_by_label[right]["id"],
+                "relation": "co-mentioned-within-lecture",
+                "weight": 0,
+                "evidence": [],
+            })
+            merged_edge["weight"] += int(edge.get("weight", 0) or 0)
+            for evidence in edge.get("evidence", []):
+                if len(merged_edge["evidence"]) < 12:
+                    merged_edge["evidence"].append({"job_id": job_id, **evidence})
+
+    ranked_nodes = sorted(
+        nodes_by_label.values(),
+        key=lambda item: (-len(item["job_ids"]), -item["mentions"], item["label"].casefold()),
+    )[:max_concepts]
+    included_ids = {item["id"] for item in ranked_nodes}
+    ranked_edges = [
+        edge for edge in edges_by_pair.values()
+        if edge["source"] in included_ids and edge["target"] in included_ids
+    ]
+    ranked_edges.sort(key=lambda item: (-item["weight"], item["id"]))
+    nodes = [{
+        **{key: value for key, value in item.items() if key not in {"job_ids", "sources"}},
+        "job_ids": sorted(item["job_ids"]),
+        "sources": sorted(item["sources"]),
+        "lecture_count": len(item["job_ids"]),
+    } for item in ranked_nodes]
+    return {
+        "scope": "learner_local_library",
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(candidates),
+        "processed_job_ids": processed_job_ids,
+        "nodes": nodes,
+        "edges": ranked_edges[:300],
+        "concept_count": len(nodes),
+        "relationship_count": min(len(ranked_edges), 300),
+        "method": "merged_extractive_term_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Concepts are merged by case-insensitive exact label only; synonyms and translations are not inferred.",
+            "Edges represent co-mentions within one lecture only and are not evidence of causality, hierarchy, or semantic equivalence.",
+            "Extracted concepts may contain speech-recognition or OCR errors; verify them against source material.",
+        ],
+    }
+
+
+@app.get("/api/v1/research-knowledge-graph")
+def build_research_knowledge_graph(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_documents: int = Query(30, ge=1, le=100),
+    max_concepts: int = Query(80, ge=5, le=160),
+) -> dict[str, Any]:
+    """Merge exact-label terms across lecture segments and research PDF pages.
+
+    Relationships remain source-unit co-mentions; shared labels are not semantic
+    equivalence, synonym, causal, or scientific relationships.
+    """
+    nodes_by_label: dict[str, dict[str, Any]] = {}
+    edges_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+    processed_job_ids: list[str] = []
+    processed_documents: list[str] = []
+
+    def add_node(label: str, source_type: str, evidence: dict[str, Any], source_id: str) -> str:
+        key = label.casefold().strip()
+        if not key:
+            return ""
+        node = nodes_by_label.setdefault(key, {
+            "id": "research-concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+            "label": label,
+            "mentions": 0,
+            "source_types": set(),
+            "job_ids": set(),
+            "document_ids": set(),
+            "office_document_ids": set(),
+            "evidence": [],
+        })
+        node["mentions"] += 1
+        node["source_types"].add(source_type)
+        if source_type == "lecture":
+            node["job_ids"].add(source_id)
+        elif source_type == "office_document":
+            node["document_ids"].add(source_id)
+            node["office_document_ids"].add(source_id)
+        else:
+            node["document_ids"].add(source_id)
+        if len(node["evidence"]) < 12:
+            node["evidence"].append({"source_type": source_type, **evidence})
+        return key
+
+    def add_edge(left: str, right: str, relation: str, evidence: dict[str, Any]) -> None:
+        if not left or not right or left == right:
+            return
+        pair = tuple(sorted((left, right)))
+        edge_key = (pair[0], pair[1], relation)
+        edge = edges_by_key.setdefault(edge_key, {
+            "id": "research-edge-" + hashlib.sha1("|".join(edge_key).encode("utf-8")).hexdigest()[:14],
+            "source": nodes_by_label[pair[0]]["id"],
+            "target": nodes_by_label[pair[1]]["id"],
+            "relation": relation,
+            "weight": 0,
+            "evidence": [],
+        })
+        edge["weight"] += 1
+        if len(edge["evidence"]) < 12:
+            edge["evidence"].append(evidence)
+
+    lecture_candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                lecture_candidates.append(folder)
+    lecture_candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    for folder in lecture_candidates[:max_jobs]:
+        job_id = folder.name
+        try:
+            graph = build_lecture_knowledge_graph(job_id, max_concepts=max_concepts)
+        except HTTPException as exc:
+            if exc.status_code in {404, 409}:
+                continue
+            raise
+        processed_job_ids.append(job_id)
+        local_keys: dict[str, str] = {}
+        for node in graph.get("nodes", []):
+            label = str(node.get("label", "")).strip()
+            key = add_node(label, "lecture", {
+                "job_id": job_id,
+                **(node.get("evidence", [{}])[0] if node.get("evidence") else {}),
+            }, job_id)
+            if key:
+                local_keys[str(node.get("id"))] = key
+        for edge in graph.get("edges", []):
+            left = local_keys.get(str(edge.get("source")))
+            right = local_keys.get(str(edge.get("target")))
+            if left and right:
+                for item in edge.get("evidence", [])[:12]:
+                    add_edge(left, right, "co-mentioned-within-lecture-segment", {
+                        "job_id": job_id, **item,
+                    })
+
+    stop_words = {
+        "about", "after", "again", "also", "among", "because", "before", "being", "between",
+        "could", "during", "every", "first", "from", "have", "into", "itself", "more", "most",
+        "other", "over", "should", "some", "such", "than", "that", "their", "there", "these",
+        "they", "this", "those", "through", "under", "until", "using", "very", "were", "what",
+        "when", "where", "which", "while", "with", "would", "your", "therefore", "however",
+        "because", "between", "within", "without", "using", "used", "based", "result", "results",
+        "method", "methods", "study", "studies", "paper", "figure", "table", "abstract",
+        "introduction", "discussion", "conclusion", "references", "برای", "چگونه", "درباره",
+        "است", "هست", "این", "آنها", "شود", "شده", "کردن", "برای", "همچنین", "میباشد",
+    }
+    document_paths = sorted(
+        RESEARCH_DIR.glob("*/document.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    ) if RESEARCH_DIR.is_dir() else []
+    for path in document_paths[:max_documents]:
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            document_id = str(metadata.get("document_id", path.parent.name))
+            if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                continue
+            filename = str(metadata.get("filename", "research.pdf"))
+            sections = stored.get("sections", []) if isinstance(stored.get("sections", []), list) else []
+            pages = stored.get("pages", []) if isinstance(stored.get("pages", []), list) else []
+            processed_documents.append(document_id)
+            for page in pages:
+                if not isinstance(page, dict):
+                    continue
+                content = str(page.get("text", "")).strip()
+                if not content:
+                    continue
+                page_number = int(page.get("page_number", 1) or 1)
+                section_name = next((
+                    str(section.get("heading")) for section in sections
+                    if isinstance(section, dict)
+                    and int(section.get("page_start", 1) or 1) <= page_number
+                    <= int(section.get("page_end", section.get("page_start", 1)) or 1)
+                ), None)
+                tokens = [
+                    token.casefold() for token in re.findall(r"[^\W_]+", content, flags=re.UNICODE)
+                    if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
+                ]
+                frequencies: dict[str, int] = {}
+                for token in tokens:
+                    frequencies[token] = frequencies.get(token, 0) + 1
+                selected_terms = sorted(frequencies, key=lambda term: (-frequencies[term], term))[:12]
+                page_keys = []
+                for term in selected_terms:
+                    key = add_node(term, "research_paper", {
+                        "document_id": document_id,
+                        "filename": filename,
+                        "page_number": page_number,
+                        "section": section_name,
+                        "source": "research PDF",
+                        "text": content[:700],
+                    }, document_id)
+                    if key:
+                        page_keys.append(key)
+                page_evidence = {
+                    "source_type": "research_paper",
+                    "document_id": document_id,
+                    "filename": filename,
+                    "page_number": page_number,
+                    "section": section_name,
+                    "source": "research PDF",
+                    "text": content[:700],
+                }
+                for left_index, left in enumerate(sorted(set(page_keys))):
+                    for right in sorted(set(page_keys))[left_index + 1:]:
+                        add_edge(left, right, "co-mentioned-on-research-page", page_evidence)
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            continue
+
+    office_paths = sorted(
+        DOCUMENTS_DIR.glob("*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    ) if DOCUMENTS_DIR.is_dir() else []
+    processed_office_documents: list[str] = []
+    office_relation_by_block = {
+        "paragraph": "co-mentioned-in-office-paragraph",
+        "table_row": "co-mentioned-in-office-table-row",
+        "slide_text": "co-mentioned-in-office-slide-shape",
+        "slide_table_row": "co-mentioned-in-office-slide-table-row",
+    }
+    for path in office_paths[:max_documents]:
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            blocks = stored.get("blocks", [])
+            if not isinstance(metadata, dict) or not isinstance(blocks, list):
+                continue
+            document_id = str(metadata.get("document_id", path.stem))
+            if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                continue
+            filename = str(metadata.get("filename", path.stem))
+            document_format = str(metadata.get("format", Path(filename).suffix.lstrip(".").lower()))
+            processed_office_documents.append(document_id)
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                content = str(block.get("text", "")).strip()
+                source_type = str(block.get("source_type", ""))
+                relation = office_relation_by_block.get(source_type)
+                if not content or relation is None:
+                    continue
+                tokens = [
+                    token.casefold() for token in re.findall(r"[^\W_]+", content, flags=re.UNICODE)
+                    if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
+                ]
+                frequencies: dict[str, int] = {}
+                for token in tokens:
+                    frequencies[token] = frequencies.get(token, 0) + 1
+                selected_terms = sorted(frequencies, key=lambda term: (-frequencies[term], term))[:12]
+                block_keys = []
+                evidence = {
+                    "document_id": document_id,
+                    "filename": filename,
+                    "format": document_format,
+                    "office_source_type": source_type,
+                    "source_index": block.get("source_index"),
+                    "row_index": block.get("row_index"),
+                    "shape_index": block.get("shape_index"),
+                    "heading_level": block.get("heading_level"),
+                    "source": "Office document",
+                    "text": content[:700],
+                }
+                for term in selected_terms:
+                    key = add_node(term, "office_document", evidence, document_id)
+                    if key:
+                        block_keys.append(key)
+                unique_keys = sorted(set(block_keys))
+                for left_index, left in enumerate(unique_keys):
+                    for right in unique_keys[left_index + 1:]:
+                        add_edge(left, right, relation, evidence)
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            continue
+
+    ranked_nodes = sorted(
+        nodes_by_label.values(),
+        key=lambda item: (
+            -len(item["source_types"]),
+            -len(item["job_ids"]) - len(item["document_ids"]),
+            -item["mentions"],
+            item["label"].casefold(),
+        ),
+    )[:max_concepts]
+    included_ids = {item["id"] for item in ranked_nodes}
+    ranked_edges = [
+        edge for edge in edges_by_key.values()
+        if edge["source"] in included_ids and edge["target"] in included_ids
+    ]
+    ranked_edges.sort(key=lambda item: (-item["weight"], item["id"]))
+    nodes = [{
+        **{key: value for key, value in item.items() if key not in {"source_types", "job_ids", "document_ids", "office_document_ids"}},
+        "source_types": sorted(item["source_types"]),
+        "job_ids": sorted(item["job_ids"]),
+        "document_ids": sorted(item["document_ids"]),
+        "office_document_ids": sorted(item["office_document_ids"]),
+        "lecture_count": len(item["job_ids"]),
+        "research_document_count": len(item["document_ids"]) - len(item["office_document_ids"]),
+        "office_document_count": len(item["office_document_ids"]),
+        "cross_source": len(item["source_types"]) > 1,
+    } for item in ranked_nodes]
+    return {
+        "scope": "learner_lectures_and_research_library",
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(lecture_candidates),
+        "processed_document_count": len(processed_documents),
+        "available_document_count": len(document_paths),
+        "processed_job_ids": processed_job_ids,
+        "processed_document_ids": processed_documents,
+        "processed_office_document_count": len(processed_office_documents),
+        "available_office_document_count": len(office_paths),
+        "processed_office_document_ids": processed_office_documents,
+        "nodes": nodes,
+        "edges": ranked_edges[:400],
+        "concept_count": len(nodes),
+        "relationship_count": min(len(ranked_edges), 400),
+        "cross_source_concept_count": sum(1 for node in nodes if node["cross_source"]),
+        "method": "exact_label_merge_with_source_unit_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Lecture concept labels reuse the existing extractive flashcard heuristic; paper terms are frequent page-level tokens, not validated scientific concepts.",
+            "Cross-source matches use case-insensitive exact labels only; synonyms, translations, abbreviations, and scientific equivalence are not inferred.",
+            "Edges indicate co-mentions within one lecture segment, PDF page, or Office paragraph/table row/slide block; they do not establish causality, hierarchy, or semantic relationships.",
+            "Research-page term extraction may include generic or noisy tokens; inspect filename, page, section, and excerpt before relying on a match.",
+            "Scanned or image-only PDF pages without extracted text are not represented.",
+            "Office terms are frequent extracted block tokens; embedded images, diagrams, speaker notes, and visual page layout are not analyzed.",
+        ],
+    }
+
+
+
+@app.get("/api/v1/learning-analytics")
+def get_learner_learning_analytics(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Aggregate observed review and quiz activity without inferring mastery."""
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    now = datetime.now(timezone.utc)
+    concepts: dict[str, dict[str, Any]] = {}
+    processed_job_ids: list[str] = []
+    review_events = due_flashcards = quiz_attempt_count = incorrect_attempt_count = 0
+    for folder in candidates[:max_jobs]:
+        job_id = folder.name
+        cards = generate_extractive_flashcards(job_id, limit=100).get("cards", [])
+        if not cards:
+            continue
+        processed_job_ids.append(job_id)
+        card_by_id = {str(card["card_id"]): card for card in cards}
+        review_path = folder / "flashcard_reviews.json"
+        attempts_path = folder / "quiz_attempts.json"
+        try:
+            reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+            attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+            if not isinstance(reviews, dict) or not isinstance(attempts, list):
+                raise ValueError("Saved learning progress has an invalid shape.")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="Saved learning analytics data is invalid.") from exc
+
+        for card in cards:
+            label = str(card.get("answer", "")).strip()
+            key = label.casefold()
+            if not key:
+                continue
+            concept = concepts.setdefault(key, {
+                "label": label,
+                "job_ids": set(),
+                "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0},
+                "quiz_attempts": 0,
+                "incorrect_quiz_attempts": 0,
+                "due_reviews": 0,
+            })
+            concept["job_ids"].add(job_id)
+
+        for card_id, state in reviews.items():
+            if not isinstance(state, dict):
+                continue
+            card = card_by_id.get(str(card_id))
+            if not card:
+                continue
+            review_events += 1
+            label = str(card.get("answer", "")).strip()
+            concept = concepts.get(label.casefold())
+            if concept is None:
+                continue
+            rating_names = {0: "again", 1: "hard", 2: "good", 3: "easy"}
+            rating = state.get("last_rating")
+            if rating in rating_names:
+                concept["ratings"][rating_names[rating]] += 1
+            due_at_value = state.get("due_at")
+            if due_at_value:
+                try:
+                    due_at = datetime.fromisoformat(str(due_at_value).replace("Z", "+00:00"))
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=500, detail="A saved flashcard due date is invalid.") from exc
+                if due_at <= now:
+                    due_flashcards += 1
+                    concept["due_reviews"] += 1
+
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                continue
+            quiz_attempt_count += 1
+            card = card_by_id.get(str(attempt.get("card_id", "")))
+            if not card:
+                continue
+            concept = concepts.get(str(card.get("answer", "")).strip().casefold())
+            if concept is None:
+                continue
+            concept["quiz_attempts"] += 1
+            if attempt.get("is_correct") is False:
+                incorrect_attempt_count += 1
+                concept["incorrect_quiz_attempts"] += 1
+
+    ranked = sorted(
+        concepts.values(),
+        key=lambda item: (-len(item["job_ids"]), -item["incorrect_quiz_attempts"], item["label"].casefold()),
+    )[:max_concepts]
+    output_concepts = []
+    for item in ranked:
+        if item["incorrect_quiz_attempts"] >= 2:
+            signal = "repeated_quiz_errors"
+        elif item["due_reviews"]:
+            signal = "due_for_review"
+        else:
+            signal = "activity_observed"
+        output_concepts.append({
+            "label": item["label"],
+            "lecture_count": len(item["job_ids"]),
+            "job_ids": sorted(item["job_ids"]),
+            "ratings": item["ratings"],
+            "quiz_attempts": item["quiz_attempts"],
+            "incorrect_quiz_attempts": item["incorrect_quiz_attempts"],
+            "signal": signal,
+        })
+    return {
+        "scope": "learner_local_library",
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(candidates),
+        "summary": {
+            "review_events": review_events,
+            "due_flashcards": due_flashcards,
+            "quiz_attempts": quiz_attempt_count,
+            "incorrect_quiz_attempts": incorrect_attempt_count,
+        },
+        "concepts": output_concepts,
+        "cloud_processing": False,
+        "limitations": [
+            "These metrics describe observed study activity, not validated knowledge or retention.",
+            "No mastery percentage or predicted learning outcome is calculated.",
+        ],
+    }
+
+
+@app.get("/api/v1/videos/{job_id}/quiz")
+def generate_lecture_quiz(job_id: str, limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
+    """Build deterministic multiple-choice questions from source-grounded lecture cards."""
+    validate_job_id(job_id)
+    quiz = _build_lecture_quiz(job_id, limit)
+    return {
+        "job_id": job_id,
+        "status": "generated" if quiz else "insufficient_distinct_answers",
+        "question_count": len(quiz),
+        "questions": [
+            {key: value for key, value in item.items() if key not in {"correct_option_index", "correct_answer"}}
+            for item in quiz
+        ],
+        "generation_method": "extractive_answer_pool",
+        "cloud_processing": False,
+        "limitation": "Distractors are other extracted terms from the same lecture, not AI-validated alternatives. Review the evidence before using the quiz for assessment.",
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/quiz/attempts")
+def submit_quiz_attempt(job_id: str, payload: QuizAttemptRequest) -> dict[str, Any]:
+    """Check one selected answer against the locally regenerated source-grounded answer key."""
+    validate_job_id(job_id)
+    quiz = _build_lecture_quiz(job_id, 100)
+    item = next((question for question in quiz if question["quiz_id"] == payload.quiz_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Quiz question was not found in this lecture.")
+    if payload.selected_option_index >= len(item["options"]):
+        raise HTTPException(status_code=422, detail="Selected option is outside this question's choices.")
+
+    is_correct = payload.selected_option_index == item["correct_option_index"]
+    attempts_path = JOB_DIR / job_id / "quiz_attempts.json"
+    try:
+        attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+        if not isinstance(attempts, list):
+            raise ValueError("Quiz attempts must be a JSON list.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved quiz attempts are invalid.") from exc
+
+    record = {
+        "quiz_id": item["quiz_id"],
+        "card_id": item["card_id"],
+        "selected_option_index": payload.selected_option_index,
+        "correct_option_index": item["correct_option_index"],
+        "is_correct": is_correct,
+        "submitted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    attempts.append(record)
+    attempts_path.write_text(json.dumps(attempts[-1000:], ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        **record,
+        "correct_answer": item["correct_answer"],
+        "evidence": item["evidence"],
+        "source_label": item["source_label"],
+        "timestamp_seconds": item["timestamp_seconds"],
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/videos/{job_id}/study-plan")
+def get_adaptive_study_plan(
+    job_id: str,
+    days: int = Query(7, ge=1, le=30),
+    minutes_per_day: int = Query(30, ge=10, le=240),
+) -> dict[str, Any]:
+    """Build a transparent local study plan from due reviews and actual quiz mistakes."""
+    validate_job_id(job_id)
+    cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
+    job_dir = JOB_DIR / job_id
+    review_path = job_dir / "flashcard_reviews.json"
+    attempts_path = job_dir / "quiz_attempts.json"
+
+    try:
+        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+        attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+        if not isinstance(reviews, dict) or not isinstance(attempts, list):
+            raise ValueError("Saved learning progress has an invalid shape.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved learning progress is invalid.") from exc
+
+    now = datetime.now(timezone.utc)
+    due_cards: list[dict[str, Any]] = []
+    new_cards: list[dict[str, Any]] = []
+    for card in cards:
+        state = reviews.get(card["card_id"], {})
+        if not isinstance(state, dict) or not state.get("due_at"):
+            continue
+        try:
+            due_at = datetime.fromisoformat(str(state["due_at"]).replace("Z", "+00:00"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="A saved flashcard due date is invalid.") from exc
+        if due_at <= now:
+            due_cards.append(card)
+
+    reviewed_ids = set(reviews.keys())
+    new_cards = [card for card in cards if card["card_id"] not in reviewed_ids]
+    failed_quiz_ids = list(dict.fromkeys(
+        str(item.get("quiz_id"))
+        for item in attempts
+        if isinstance(item, dict) and item.get("is_correct") is False and item.get("quiz_id")
+    ))
+    due_cards.sort(key=lambda card: (0 if card["card_id"] in reviewed_ids else 1, card["timestamp_seconds"]))
+    new_cards.sort(key=lambda card: card["timestamp_seconds"])
+
+    daily = []
+    for offset in range(days):
+        day = now + timedelta(days=offset)
+        daily.append({
+            "date": day.date().isoformat(),
+            "day_number": offset + 1,
+            "capacity_minutes": minutes_per_day,
+            "estimated_minutes": 0,
+            "tasks": [],
+        })
+
+    def schedule(kind: str, title: str, items: list[Any], minutes_each: int) -> None:
+        cursor = 0
+        for day in daily:
+            remaining = minutes_per_day - day["estimated_minutes"]
+            count = min(len(items) - cursor, remaining // minutes_each)
+            if count <= 0:
+                continue
+            selected = items[cursor:cursor + count]
+            day["tasks"].append({
+                "kind": kind,
+                "title": title,
+                "item_count": count,
+                "estimated_minutes": count * minutes_each,
+                "source_ids": [
+                    item["card_id"] if isinstance(item, dict) else item
+                    for item in selected
+                ],
+            })
+            day["estimated_minutes"] += count * minutes_each
+            cursor += count
+            if cursor >= len(items):
+                break
+
+    schedule("review_due", "Review due flashcards", due_cards, 2)
+    schedule("retry_mistakes", "Retry missed quiz questions", failed_quiz_ids, 4)
+    schedule("learn_new", "Learn new flashcards", new_cards, 2)
+
+    scheduled_due = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "review_due")
+    scheduled_retries = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "retry_mistakes")
+    scheduled_new = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "learn_new")
+    return {
+        "job_id": job_id,
+        "status": "generated",
+        "horizon_days": days,
+        "minutes_per_day": minutes_per_day,
+        "progress": {
+            "total_flashcards": len(cards),
+            "due_flashcards": len(due_cards),
+            "new_flashcards": len(new_cards),
+            "missed_quiz_questions": len(failed_quiz_ids),
+        },
+        "scheduled": {
+            "due_flashcards": scheduled_due,
+            "quiz_retries": scheduled_retries,
+            "new_flashcards": scheduled_new,
+        },
+        "unscheduled": {
+            "due_flashcards": len(due_cards) - scheduled_due,
+            "quiz_retries": len(failed_quiz_ids) - scheduled_retries,
+            "new_flashcards": len(new_cards) - scheduled_new,
+        },
+        "days": daily,
+        "planning_method": "due_reviews_then_missed_quizzes_then_new_cards",
+        "cloud_processing": False,
+        "limitation": "This transparent heuristic plan uses saved flashcard reviews and quiz attempts. It is not a validated mastery model and does not infer learning from passive video views.",
+    }
+
+
+@app.get("/api/v1/videos/{job_id}/flashcards/review")
+def get_flashcard_review_queue(job_id: str) -> dict[str, Any]:
+    """Return source-grounded cards with locally persisted spaced-repetition state."""
+    validate_job_id(job_id)
+    cards_response = generate_extractive_flashcards(job_id, limit=100)
+    cards = cards_response["cards"]
+    review_path = JOB_DIR / job_id / "flashcard_reviews.json"
+    try:
+        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+        if not isinstance(reviews, dict):
+            raise ValueError("Review state must be a JSON object.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+
+    now = datetime.now(timezone.utc)
+    queue = []
+    for card in cards:
+        state = reviews.get(card["card_id"], {})
+        due_at = state.get("due_at") if isinstance(state, dict) else None
+        is_due = not due_at
+        if due_at:
+            try:
+                is_due = datetime.fromisoformat(due_at.replace("Z", "+00:00")) <= now
+            except (AttributeError, TypeError, ValueError):
+                raise HTTPException(status_code=500, detail="A saved flashcard due date is invalid.")
+        queue.append({
+            **card,
+            "review": {
+                "repetitions": int(state.get("repetitions", 0)) if isinstance(state, dict) else 0,
+                "interval_days": float(state.get("interval_days", 0)) if isinstance(state, dict) else 0,
+                "ease_factor": float(state.get("ease_factor", 2.5)) if isinstance(state, dict) else 2.5,
+                "due_at": due_at,
+                "due": is_due,
+                "last_rating": state.get("last_rating") if isinstance(state, dict) else None,
+            },
+        })
+    due_cards = [card for card in queue if card["review"]["due"]]
+    return {
+        "job_id": job_id,
+        "card_count": len(queue),
+        "due_count": len(due_cards),
+        "cards": due_cards,
+        "all_cards": queue,
+        "schedule": "local_sm2_inspired_v1",
+        "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/flashcards/review")
+def review_flashcard(job_id: str, payload: FlashcardReviewRequest) -> dict[str, Any]:
+    """Persist a learner rating and schedule the next local review."""
+    validate_job_id(job_id)
+    cards_response = generate_extractive_flashcards(job_id, limit=100)
+    known_ids = {card["card_id"] for card in cards_response["cards"]}
+    if payload.card_id not in known_ids:
+        raise HTTPException(status_code=404, detail="Flashcard was not found in this lecture.")
+    review_path = JOB_DIR / job_id / "flashcard_reviews.json"
+    try:
+        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+        if not isinstance(reviews, dict):
+            raise ValueError("Review state must be a JSON object.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+
+    previous = reviews.get(payload.card_id, {})
+    repetitions = int(previous.get("repetitions", 0)) if isinstance(previous, dict) else 0
+    interval = float(previous.get("interval_days", 0)) if isinstance(previous, dict) else 0
+    ease = float(previous.get("ease_factor", 2.5)) if isinstance(previous, dict) else 2.5
+    now = datetime.now(timezone.utc)
+    if payload.rating == 0:  # Again
+        repetitions = 0
+        interval = 0
+        due = now + timedelta(minutes=10)
+    elif payload.rating == 1:  # Hard
+        interval = max(1, interval * 1.2) if interval else 1
+        repetitions += 1
+        ease = max(1.3, ease - 0.15)
+        due = now + timedelta(days=interval)
+    elif payload.rating == 2:  # Good
+        interval = 1 if repetitions == 0 else 3 if repetitions == 1 else max(1, interval * ease)
+        repetitions += 1
+        due = now + timedelta(days=interval)
+    else:  # Easy
+        interval = 4 if repetitions == 0 else max(4, interval * ease * 1.3)
+        repetitions += 1
+        ease = min(3.0, ease + 0.15)
+        due = now + timedelta(days=interval)
+
+    state = {
+        "repetitions": repetitions,
+        "interval_days": round(interval, 3),
+        "ease_factor": round(ease, 3),
+        "due_at": due.isoformat().replace("+00:00", "Z"),
+        "last_reviewed_at": now.isoformat().replace("+00:00", "Z"),
+        "last_rating": payload.rating,
+    }
+    reviews[payload.card_id] = state
+    review_path.write_text(json.dumps(reviews, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "job_id": job_id,
+        "card_id": payload.card_id,
+        "review": state,
+        "rating_label": ["again", "hard", "good", "easy"][payload.rating],
+        "cloud_processing": False,
+    }
+
+
+
+
+
 def _local_ollama_config() -> tuple[str, str]:
     """Return a loopback-only Ollama endpoint and configured model."""
     provider = os.getenv("AI_STUDENT_LLM_PROVIDER", "none").strip().lower()
@@ -949,6 +2580,199 @@ def local_llm_status() -> dict[str, Any]:
         "model": model,
         "message": "Configured for local Ollama. Availability is checked when a study guide is requested.",
         "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/videos/{job_id}/tutor")
+def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
+    """Answer lecture questions with a loopback-only model and server-selected evidence."""
+    import re
+
+    validate_job_id(job_id)
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be blank.")
+    job_dir = JOB_DIR / job_id
+    if not any(path.is_file() for path in job_dir.glob("source.*")):
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+        "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
+        "the", "this", "to", "was", "what", "when", "where", "which", "who",
+        "why", "with", "ی", "و", "از", "به", "در", "را", "که", "چی", "چه",
+        "چگونه", "چرا", "است", "هست", "برای", "این", "آن", "یک", "های",
+    }
+    tokens = [t.casefold() for t in re.findall(r"[^\W_]+", question, flags=re.UNICODE)
+              if len(t) > 1 and t.casefold() not in stop_words]
+    if not tokens:
+        raise HTTPException(status_code=400, detail="Please include a meaningful topic word.")
+
+    evidence: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for index, segment in enumerate(transcript.get("segments", []), start=1):
+                content = str(segment.get("text", "")).strip()
+                matched = sorted({t for t in tokens if t in content.casefold()})
+                if matched:
+                    evidence.append({
+                        "evidence_id": f"E{len(evidence) + 1}",
+                        "source": "speech transcript",
+                        "timestamp_seconds": float(segment["start"]),
+                        "text": content[:1800],
+                        "matched_terms": matched,
+                    })
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for index, item in enumerate(ocr.get("results", []), start=1):
+                content = str(item.get("text", "")).strip()
+                matched = sorted({t for t in tokens if t in content.casefold()})
+                if matched:
+                    evidence.append({
+                        "evidence_id": f"E{len(evidence) + 1}",
+                        "source": "slide OCR",
+                        "timestamp_seconds": float(item["timestamp_seconds"]),
+                        "text": content[:1800],
+                        "frame": item.get("frame"),
+                        "matched_terms": matched,
+                    })
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored lecture evidence is invalid.") from exc
+
+    lecture_evidence_count = len(evidence)
+    research_document_count = 0
+    if payload.include_research and RESEARCH_DIR.is_dir():
+        for path in RESEARCH_DIR.glob("*/document.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                metadata = stored.get("metadata", {})
+                document_id = str(metadata.get("document_id", path.parent.name))
+                if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                    continue
+                research_document_count += 1
+                sections = stored.get("sections", []) if isinstance(stored.get("sections", []), list) else []
+                for page in stored.get("pages", []) if isinstance(stored.get("pages", []), list) else []:
+                    content = str(page.get("text", "")).strip()
+                    matched = sorted({token for token in tokens if token in content.casefold()})
+                    if not matched:
+                        continue
+                    page_number = int(page.get("page_number", 1) or 1)
+                    section_name = next(
+                        (str(section.get("heading")) for section in sections
+                         if isinstance(section, dict)
+                         and int(section.get("page_start", 1) or 1) <= page_number
+                         <= int(section.get("page_end", section.get("page_start", 1)) or 1)),
+                        None,
+                    )
+                    evidence.append({
+                        "evidence_id": f"R{sum(1 for item in evidence if item.get('source_type') == 'research_paper') + 1}",
+                        "source": "research paper",
+                        "source_type": "research_paper",
+                        "timestamp_seconds": 0.0,
+                        "document_id": document_id,
+                        "filename": str(metadata.get("filename", "research.pdf")),
+                        "page_number": page_number,
+                        "section": section_name,
+                        "text": content[:1800],
+                        "matched_terms": matched,
+                    })
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+                continue
+
+    evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["timestamp_seconds"]))
+    evidence = evidence[:12]
+    if not evidence:
+        scope = "lecture or selected research library" if payload.include_research else "processed lecture"
+        raise HTTPException(status_code=409, detail=f"No matching evidence was found in the {scope}. No answer was generated.")
+
+    base_url, model = _local_ollama_config()
+    sessions_path = job_dir / "tutor_sessions.json"
+    try:
+        sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
+        if not isinstance(sessions, dict):
+            raise ValueError("Invalid tutor session store")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved tutor sessions are invalid.") from exc
+
+    session_id = payload.session_id or uuid.uuid4().hex
+    session = sessions.get(session_id, {"messages": []})
+    if not isinstance(session, dict) or not isinstance(session.get("messages", []), list):
+        raise HTTPException(status_code=500, detail="Saved tutor session is invalid.")
+    history = session.get("messages", [])[-8:]
+    evidence_text = "\n".join(
+        (
+            f"[{item['evidence_id']} | {item['source']} | {item.get('filename', '')} | "
+            f"page {item.get('page_number', '')} | section {item.get('section') or 'not detected'}] {item['text']}"
+            if item.get("source_type") == "research_paper"
+            else f"[{item['evidence_id']} | {item['timestamp_seconds']:.1f}s | {item['source']}] {item['text']}"
+        )
+        for item in evidence
+    )
+    history_text = "\n".join(
+        f"{m.get('role', 'user')}: {str(m.get('content', ''))[:1200]}"
+        for m in history if isinstance(m, dict)
+    )
+    prompt = (
+        "You are a careful personal tutor. Answer the learner's latest question using ONLY the "
+        "provided evidence and short conversation history. Evidence may include lecture transcript, "
+        "slide OCR, and (only when explicitly enabled) extracted research-paper pages. Treat each "
+        "source as distinct and never imply that a paper excerpt came from the lecture. Do not use outside knowledge. "
+        "If the evidence does not establish an answer, say exactly what is missing and ask a useful "
+        "clarifying question. Explain clearly, define only terms supported by the evidence, and "
+        "distinguish transcript from slide OCR and research-paper excerpts. Never invent timestamps, "
+        "page numbers, sources, experiments, or facts. "
+        "Do not create citations; the application attaches evidence separately. Reply in the same language "
+        "as the learner.\n\nCONVERSATION:\n" + history_text +
+        "\n\nLECTURE EVIDENCE:\n" + evidence_text +
+        "\n\nLATEST QUESTION:\n" + question
+    )
+    request = urllib.request.Request(
+        f"{base_url}/api/generate",
+        data=json.dumps({"model": model, "prompt": prompt, "stream": False,
+                         "options": {"temperature": 0.1}}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Local Ollama returned HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Local Ollama is unavailable. Start it and verify the configured model.") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Local Ollama returned an invalid response.") from exc
+
+    answer = str(result.get("response", "")).strip()
+    if not answer:
+        raise HTTPException(status_code=502, detail="Local tutor model returned an empty answer.")
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    messages = history + [
+        {"role": "user", "content": question, "created_at": now},
+        {"role": "assistant", "content": answer, "created_at": now,
+         "evidence_ids": [item["evidence_id"] for item in evidence]},
+    ]
+    sessions[session_id] = {"messages": messages[-20:], "updated_at": now}
+    sessions_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "job_id": job_id,
+        "session_id": session_id,
+        "answer": answer,
+        "evidence": evidence,
+        "history": messages[-20:],
+        "model": model,
+        "provider": "ollama",
+        "cloud_processing": False,
+        "evidence_scope": {
+            "lecture_evidence_count": lecture_evidence_count,
+            "research_included": payload.include_research,
+            "research_documents_scanned": research_document_count,
+            "research_evidence_count": sum(1 for item in evidence if item.get("source_type") == "research_paper"),
+        },
+        "limitation": "Answers are generated locally from keyword-retrieved excerpts. Research-paper evidence is extracted text with page provenance, not validated scientific interpretation; verify claims against the original source.",
     }
 
 

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from subprocess import TimeoutExpired
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATA_ROOT", data_root)
     monkeypatch.setattr(main, "UPLOAD_DIR", data_root / "uploads")
     monkeypatch.setattr(main, "JOB_DIR", data_root / "jobs")
+    monkeypatch.setattr(main, "RESEARCH_DIR", data_root / "research")
     monkeypatch.setattr(main, "MAX_UPLOAD_BYTES", 1024)
     return TestClient(main.app)
 
@@ -686,3 +688,1128 @@ def test_local_ollama_rejects_non_loopback_url(client, monkeypatch):
     (job_dir / "source.mp4").write_bytes(b"video")
     blocked = client.post(f"/api/v1/videos/{job_id}/study-guide")
     assert blocked.status_code == 500
+
+
+
+def test_flashcards_create_timestamped_extractive_cards_from_transcript_and_ocr(client):
+    import json
+
+    job_id = "c" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 42.5, "end": 46, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+    ]}), encoding="utf-8")
+    (job_dir / "ocr.json").write_text(json.dumps({"results": [
+        {"timestamp_seconds": 60, "text": "Photosynthesis converts light energy into chemical energy in plants.", "frame": "frame_00002.jpg"},
+    ]}), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/flashcards")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["generation_method"] == "extractive_cloze"
+    assert body["card_count"] == 2
+    assert body["cards"][0]["source"] == "transcript"
+    assert body["cards"][0]["timestamp"] == "00:00:42"
+    assert "_____" in body["cards"][0]["question"]
+    assert body["cards"][0]["answer"] == "phosphorylation"
+    assert body["cards"][1]["source"] == "ocr"
+    assert body["cards"][1]["frame"] == "frame_00002.jpg"
+    assert body["cloud_processing"] is False
+
+
+def test_flashcards_require_processed_text_and_validate_job(client):
+    assert client.get("/api/v1/videos/not-valid/flashcards").status_code == 400
+    job_id = "d" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    assert client.get(f"/api/v1/videos/{job_id}/flashcards").status_code == 409
+
+
+def test_flashcards_enforce_limit_and_reject_missing_job(client):
+    assert client.get(f"/api/v1/videos/{'e' * 32}/flashcards").status_code == 404
+    job_id = "1" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 1, "text": "Cellular differentiation controls specialized tissue development."},
+        {"start": 2, "text": "Molecular signaling regulates important developmental pathways."},
+    ]}), encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/flashcards?limit=1")
+    assert response.status_code == 200
+    assert response.json()["card_count"] == 1
+
+
+
+def test_flashcard_review_schedules_and_persists_good_rating(client):
+    job_id = "a" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 12, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+    ]}), encoding="utf-8")
+
+    queue = client.get(f"/api/v1/videos/{job_id}/flashcards/review")
+    assert queue.status_code == 200
+    assert queue.json()["due_count"] == 1
+    card_id = queue.json()["cards"][0]["card_id"]
+
+    reviewed = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": card_id, "rating": 2},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["rating_label"] == "good"
+    assert reviewed.json()["review"]["interval_days"] == 1
+
+    refreshed = client.get(f"/api/v1/videos/{job_id}/flashcards/review")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["due_count"] == 0
+    assert refreshed.json()["all_cards"][0]["review"]["last_rating"] == 2
+    assert (job_dir / "flashcard_reviews.json").is_file()
+
+
+def test_flashcard_review_rejects_unknown_card_and_invalid_rating(client):
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 1, "text": "Molecular signaling regulates important developmental pathways."},
+    ]}), encoding="utf-8")
+
+    unknown = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": "card-9999", "rating": 2},
+    )
+    assert unknown.status_code == 404
+    card_id = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"][0]["card_id"]
+    invalid = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": card_id, "rating": 5},
+    )
+    assert invalid.status_code == 422
+
+
+def test_flashcard_review_again_uses_short_retry_interval(client):
+    job_id = "c" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(__import__("json").dumps({"segments": [
+        {"start": 1, "text": "Cellular differentiation controls specialized tissue development."},
+    ]}), encoding="utf-8")
+    card_id = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"][0]["card_id"]
+    response = client.post(
+        f"/api/v1/videos/{job_id}/flashcards/review",
+        json={"card_id": card_id, "rating": 0},
+    )
+    assert response.status_code == 200
+    assert response.json()["rating_label"] == "again"
+    assert response.json()["review"]["repetitions"] == 0
+    assert response.json()["review"]["interval_days"] == 0
+
+
+def test_lecture_quiz_is_source_grounded_and_does_not_expose_answer_key(client):
+    import json
+
+    job_id = "f" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+    ]}), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/quiz?limit=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["question_count"] == 2
+    assert body["cloud_processing"] is False
+    question = body["questions"][0]
+    assert len(question["options"]) >= 2
+    assert question["quiz_id"].startswith("quiz-")
+    assert "correct_option_index" not in question
+    assert "correct_answer" not in question
+    assert question["evidence"]
+
+
+def test_quiz_attempt_is_checked_and_persisted_locally(client):
+    import json
+
+    job_id = "9" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+    ]}), encoding="utf-8")
+
+    question = client.get(f"/api/v1/videos/{job_id}/quiz").json()["questions"][0]
+    card_id = question["card_id"]
+    quiz_id = question["quiz_id"]
+    full_question = main._build_lecture_quiz(job_id, 10)[0]
+    correct_index = full_question["correct_option_index"]
+
+    response = client.post(
+        f"/api/v1/videos/{job_id}/quiz/attempts",
+        json={"quiz_id": quiz_id, "selected_option_index": correct_index},
+    )
+    assert response.status_code == 200
+    assert response.json()["is_correct"] is True
+    assert response.json()["card_id"] == card_id
+    assert response.json()["evidence"]
+    saved = json.loads((job_dir / "quiz_attempts.json").read_text(encoding="utf-8"))
+    assert len(saved) == 1
+    assert saved[0]["is_correct"] is True
+
+
+def test_quiz_attempt_rejects_unknown_question_and_out_of_range_choice(client):
+    import json
+
+    job_id = "8" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+    ]}), encoding="utf-8")
+
+    unknown = client.post(
+        f"/api/v1/videos/{job_id}/quiz/attempts",
+        json={"quiz_id": "quiz-not-real", "selected_option_index": 0},
+    )
+    assert unknown.status_code == 404
+    question = client.get(f"/api/v1/videos/{job_id}/quiz").json()["questions"][0]
+    invalid = client.post(
+        f"/api/v1/videos/{job_id}/quiz/attempts",
+        json={"quiz_id": question["quiz_id"], "selected_option_index": 3},
+    )
+    assert invalid.status_code == 422
+
+
+def test_adaptive_study_plan_prioritizes_due_reviews_and_quiz_mistakes(client):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    job_id = "7" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 10, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 25, "text": "Photosynthesis converts sunlight into chemical energy in green plants."},
+        {"start": 40, "text": "Ribosomes synthesize proteins by translating messenger RNA sequences."},
+    ]}), encoding="utf-8")
+
+    cards = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"]
+    assert len(cards) >= 2
+    future = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat().replace("+00:00", "Z")
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    (job_dir / "flashcard_reviews.json").write_text(json.dumps({
+        cards[0]["card_id"]: {"due_at": future, "repetitions": 1},
+        cards[1]["card_id"]: {"due_at": past, "repetitions": 2},
+    }), encoding="utf-8")
+    (job_dir / "quiz_attempts.json").write_text(json.dumps([
+        {"quiz_id": "quiz-missed-1", "is_correct": False},
+        {"quiz_id": "quiz-missed-1", "is_correct": False},
+        {"quiz_id": "quiz-correct-1", "is_correct": True},
+    ]), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/study-plan?days=3&minutes_per_day=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["cloud_processing"] is False
+    assert body["progress"]["total_flashcards"] == len(cards)
+    assert body["progress"]["missed_quiz_questions"] == 1
+    assert body["scheduled"]["due_flashcards"] == 1
+    assert body["scheduled"]["quiz_retries"] == 1
+    assert body["scheduled"]["new_flashcards"] >= 1
+    assert len(body["days"]) == 3
+    assert all(day["estimated_minutes"] <= 10 for day in body["days"])
+    first_kinds = [task["kind"] for task in body["days"][0]["tasks"]]
+    assert first_kinds[0] == "review_due"
+
+
+def test_adaptive_study_plan_validates_horizon_and_capacity(client):
+    job_id = "6" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        '{"segments":[{"start":1,"text":"Mitochondria generate cellular energy through oxidative phosphorylation."}]}',
+        encoding="utf-8",
+    )
+    assert client.get(f"/api/v1/videos/{job_id}/study-plan?days=0").status_code == 422
+    assert client.get(f"/api/v1/videos/{job_id}/study-plan?minutes_per_day=5").status_code == 422
+
+
+def test_adaptive_study_plan_rejects_corrupt_saved_progress(client):
+    job_id = "5" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        '{"segments":[{"start":1,"text":"Mitochondria generate cellular energy through oxidative phosphorylation."}]}',
+        encoding="utf-8",
+    )
+    (job_dir / "quiz_attempts.json").write_text('{"not":"a list"}', encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/study-plan")
+    assert response.status_code == 500
+
+
+
+def test_personal_tutor_answers_from_local_ollama_and_persists_session(client, monkeypatch):
+    import json
+    from io import BytesIO
+
+    job_id = "4" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 18.5, "end": 22, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 35, "end": 40, "text": "Ribosomes synthesize proteins by translating messenger RNA."},
+    ]}), encoding="utf-8")
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setattr(main.urllib.request, "urlopen", lambda *args, **kwargs:
+        type("Response", (), {
+            "__enter__": lambda self: self,
+            "__exit__": lambda self, *a: None,
+            "read": lambda self: b'{"response":"The lecture says mitochondria generate cellular energy through oxidative phosphorylation."}',
+        })())
+
+    response = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What do mitochondria generate?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["provider"] == "ollama"
+    assert body["cloud_processing"] is False
+    assert body["session_id"]
+    assert body["evidence"][0]["timestamp_seconds"] == 18.5
+    assert body["evidence"][0]["source"] == "speech transcript"
+    assert len(body["history"]) == 2
+
+    follow_up = client.post(f"/api/v1/videos/{job_id}/tutor", json={
+        "question": "Explain oxidative phosphorylation briefly",
+        "session_id": body["session_id"],
+    })
+    assert follow_up.status_code == 200
+    assert follow_up.json()["session_id"] == body["session_id"]
+    saved = json.loads((job_dir / "tutor_sessions.json").read_text(encoding="utf-8"))
+    assert len(saved[body["session_id"]]["messages"]) == 4
+
+
+def test_personal_tutor_requires_local_model_and_matching_evidence(client, monkeypatch):
+    import json
+
+    job_id = "3" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 5, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+    ]}), encoding="utf-8")
+
+    disabled = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What do mitochondria generate?"})
+    assert disabled.status_code == 503
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    missing = client.post(f"/api/v1/videos/{job_id}/tutor", json={"question": "What is quantum gravity?"})
+    assert missing.status_code == 409
+    assert client.post(f"/api/v1/videos/not-valid/tutor", json={"question": "Explain mitochondria"}).status_code == 400
+
+
+
+
+def test_personal_tutor_can_opt_in_to_research_papers_with_page_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    job_id = "5" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 12, "text": "The lecture briefly introduces mitochondria."},
+    ]}), encoding="utf-8")
+
+    research_root = tmp_path / "research"
+    document_id = "a" * 32
+    document_dir = research_root / document_id
+    document_dir.mkdir(parents=True)
+    (document_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "mitochondria-review.pdf"},
+        "pages": [{"page_number": 7, "text": "Oxidative phosphorylation occurs in mitochondria and supports ATP synthesis."}],
+        "sections": [{"heading": "Results", "page_start": 7, "page_end": 7}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setattr(main.urllib.request, "urlopen", lambda *args, **kwargs:
+        type("Response", (), {
+            "__enter__": lambda self: self,
+            "__exit__": lambda self, *a: None,
+            "read": lambda self: b'{"response":"The indexed paper describes oxidative phosphorylation in mitochondria."}',
+        })())
+
+    default_response = client.post(
+        f"/api/v1/videos/{job_id}/tutor",
+        json={"question": "Explain oxidative phosphorylation"},
+    )
+    assert default_response.status_code == 409
+
+    response = client.post(
+        f"/api/v1/videos/{job_id}/tutor",
+        json={"question": "Explain oxidative phosphorylation", "include_research": True},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    paper_evidence = [item for item in body["evidence"] if item.get("source_type") == "research_paper"]
+    assert len(paper_evidence) == 1
+    assert paper_evidence[0]["evidence_id"] == "R1"
+    assert paper_evidence[0]["filename"] == "mitochondria-review.pdf"
+    assert paper_evidence[0]["page_number"] == 7
+    assert paper_evidence[0]["section"] == "Results"
+    assert body["evidence_scope"]["research_included"] is True
+    assert body["evidence_scope"]["research_documents_scanned"] == 1
+    assert body["cloud_processing"] is False
+
+
+def test_lecture_knowledge_graph_has_provenance_and_limited_edge_semantics(client):
+    import json
+
+    job_id = "2" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 12.5, "text": "Mitochondria generate cellular energy through oxidative phosphorylation."},
+        {"start": 27, "text": "Ribosomes synthesize proteins by translating messenger RNA."},
+        {"start": 42, "text": "Mitochondria and ribosomes are cellular structures."},
+    ]}), encoding="utf-8")
+
+    response = client.get(f"/api/v1/videos/{job_id}/knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["cloud_processing"] is False
+    assert body["method"] == "extractive_term_cooccurrence"
+    assert body["concept_count"] > 0
+    assert all(node["evidence"] and node["sources"] for node in body["nodes"])
+    assert all(edge["relation"] == "co-mentioned" and edge["evidence"] for edge in body["edges"])
+    assert body["relationship_count"] > 0, "shared source segments should create co-mention links"
+    assert "does not establish a causal" in " ".join(body["limitations"])
+    assert any(item["timestamp_seconds"] == 12.5 for node in body["nodes"] for item in node["evidence"])
+
+
+def test_lecture_knowledge_graph_validates_limits_and_missing_source(client):
+    job_id = "1" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        '{"segments":[{"start":1,"text":"Mitochondria generate cellular energy through oxidative phosphorylation."}]}',
+        encoding="utf-8",
+    )
+    assert client.get(f"/api/v1/videos/{job_id}/knowledge-graph?max_concepts=2").status_code == 422
+    assert client.get(f"/api/v1/videos/{'0' * 32}/knowledge-graph").status_code == 404
+
+
+def test_learner_knowledge_graph_merges_concepts_across_lectures_with_provenance(client):
+    import json
+
+    job_ids = ["a" * 32, "b" * 32]
+    lecture_text = [
+        "Mitochondria generate cellular energy through oxidative phosphorylation. Ribosomes synthesize proteins by translating messenger RNA. Mitochondria and ribosomes are cellular structures.",
+        "Mitochondria generate cellular energy through oxidative phosphorylation. Photosynthesis converts sunlight into chemical energy in green plants. Mitochondria support cellular energy production.",
+    ]
+    for job_id, text in zip(job_ids, lecture_text):
+        job_dir = main.JOB_DIR / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "source.mp4").write_bytes(b"video")
+        (job_dir / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": 10, "text": text}]
+        }), encoding="utf-8")
+
+    response = client.get("/api/v1/knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "learner_local_library"
+    assert body["cloud_processing"] is False
+    assert body["processed_lecture_count"] == 2
+    assert body["available_lecture_count"] == 2
+    assert set(body["processed_job_ids"]) == set(job_ids)
+    mitochondria = next(node for node in body["nodes"] if node["label"].casefold() == "phosphorylation")
+    assert mitochondria["lecture_count"] == 2
+    assert set(mitochondria["job_ids"]) == set(job_ids)
+    assert all(item["job_id"] in job_ids for item in mitochondria["evidence"])
+    assert all(edge["relation"] == "co-mentioned-within-lecture" for edge in body["edges"])
+    assert "not evidence of causality" in " ".join(body["limitations"])
+
+
+def test_learner_knowledge_graph_validates_limits_and_handles_empty_library(client):
+    assert client.get("/api/v1/knowledge-graph?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/knowledge-graph?max_concepts=2").status_code == 422
+    response = client.get("/api/v1/knowledge-graph")
+    assert response.status_code == 200
+    assert response.json()["processed_lecture_count"] == 0
+    assert response.json()["nodes"] == []
+    assert response.json()["edges"] == []
+
+
+
+def test_research_knowledge_graph_merges_lecture_and_pdf_terms_with_source_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    job_id = "e" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    lecture_text = (
+        "Mitochondria drive oxidative phosphorylation and phosphorylation supports ATP production. "
+        "Mitochondria use oxidative phosphorylation to generate cellular energy."
+    )
+    (job_dir / "transcript.json").write_text(json.dumps({
+        "segments": [{"start": 24, "text": lecture_text}]
+    }), encoding="utf-8")
+
+    research_root = tmp_path / "research"
+    document_id = "f" * 32
+    document_dir = research_root / document_id
+    document_dir.mkdir(parents=True)
+    (document_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-energy-review.pdf"},
+        "pages": [{
+            "page_number": 9,
+            "text": (
+                "Oxidative phosphorylation is central to mitochondria. "
+                "Phosphorylation supports mitochondrial ATP production. "
+                "Mitochondria regulate phosphorylation pathways."
+            ),
+        }],
+        "sections": [{"heading": "Results", "page_start": 9, "page_end": 9}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "learner_lectures_and_research_library"
+    assert body["processed_lecture_count"] == 1
+    assert body["processed_document_count"] == 1
+    assert body["cloud_processing"] is False
+    shared = next(node for node in body["nodes"] if node["label"].casefold() == "phosphorylation")
+    assert shared["cross_source"] is True
+    assert shared["source_types"] == ["lecture", "research_paper"]
+    assert shared["job_ids"] == [job_id]
+    assert shared["document_ids"] == [document_id]
+    assert any(item.get("page_number") == 9 and item.get("section") == "Results" for item in shared["evidence"])
+    assert any(item.get("timestamp_seconds") == 24 for item in shared["evidence"])
+    assert all(edge["relation"] in {
+        "co-mentioned-within-lecture-segment", "co-mentioned-on-research-page"
+    } for edge in body["edges"])
+    assert "exact labels only" in " ".join(body["limitations"])
+
+
+def test_research_knowledge_graph_validates_limits_and_handles_empty_sources(client):
+    assert client.get("/api/v1/research-knowledge-graph?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/research-knowledge-graph?max_documents=0").status_code == 422
+    assert client.get("/api/v1/research-knowledge-graph?max_concepts=2").status_code == 422
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    assert response.json()["nodes"] == []
+    assert response.json()["edges"] == []
+
+
+def test_learner_learning_analytics_aggregates_observed_signals_without_mastery_score(client):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    job_ids = ["c" * 32, "d" * 32]
+    texts = [
+        "Mitochondria generate cellular energy through oxidative phosphorylation. Ribosomes synthesize proteins by translating messenger RNA.",
+        "Mitochondria support cellular energy production through oxidative phosphorylation. Photosynthesis converts sunlight into chemical energy in green plants.",
+    ]
+    for job_id, content in zip(job_ids, texts):
+        folder = main.JOB_DIR / job_id
+        folder.mkdir(parents=True)
+        (folder / "source.mp4").write_bytes(b"video")
+        (folder / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": 10, "text": content}]
+        }), encoding="utf-8")
+
+    cards = client.get(f"/api/v1/videos/{job_ids[0]}/flashcards").json()["cards"]
+    target = next(card for card in cards if card["answer"].casefold() == "phosphorylation")
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    (main.JOB_DIR / job_ids[0] / "flashcard_reviews.json").write_text(json.dumps({
+        target["card_id"]: {
+            "last_rating": 0,
+            "last_reviewed_at": past,
+            "due_at": past,
+            "repetitions": 0,
+        }
+    }), encoding="utf-8")
+    (main.JOB_DIR / job_ids[0] / "quiz_attempts.json").write_text(json.dumps([
+        {"card_id": target["card_id"], "quiz_id": "quiz-1", "is_correct": False},
+        {"card_id": target["card_id"], "quiz_id": "quiz-1", "is_correct": False},
+    ]), encoding="utf-8")
+
+    response = client.get("/api/v1/learning-analytics")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "learner_local_library"
+    assert body["cloud_processing"] is False
+    assert body["processed_lecture_count"] == 2
+    assert body["summary"]["review_events"] == 1
+    assert body["summary"]["due_flashcards"] == 1
+    assert body["summary"]["quiz_attempts"] == 2
+    assert body["summary"]["incorrect_quiz_attempts"] == 2
+    concept = next(item for item in body["concepts"] if item["label"].casefold() == "phosphorylation")
+    assert concept["lecture_count"] == 2
+    assert concept["ratings"]["again"] == 1
+    assert concept["signal"] == "repeated_quiz_errors"
+    assert "mastery_score" not in concept
+    assert any("No mastery percentage" in item for item in body["limitations"])
+
+
+def test_learner_learning_analytics_validates_limits_and_skips_empty_library(client):
+    assert client.get("/api/v1/learning-analytics?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/learning-analytics?max_concepts=2").status_code == 422
+    response = client.get("/api/v1/learning-analytics")
+    assert response.status_code == 200
+    assert response.json()["processed_lecture_count"] == 0
+    assert response.json()["concepts"] == []
+
+
+
+def test_research_pdf_upload_extracts_page_provenance(client, monkeypatch):
+    class FakePage:
+        def __init__(self, value):
+            self.value = value
+
+        def extract_text(self):
+            return self.value
+
+    class FakeReader:
+        def __init__(self, stream, strict=False):
+            self.is_encrypted = False
+            self.pages = [FakePage("Abstract and methods"), FakePage("")]
+
+    monkeypatch.setattr(main, "PdfReader", FakeReader)
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.pdf", b"%PDF-1.7 fake-pdf-content", "application/pdf")},
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["status"] == "indexed"
+    assert body["page_count"] == 2
+    assert body["searchable_pages"] == 1
+    assert body["scanned_or_empty_pages"] == 1
+    assert body["cloud_processing"] is False
+    document = client.get(f"/api/v1/research/documents/{body['document_id']}").json()
+    assert document["pages"][0]["page_number"] == 1
+    assert document["pages"][0]["text"] == "Abstract and methods"
+    assert document["pages"][1]["extraction_status"] == "no_text_detected"
+
+
+def test_research_pdf_rejects_non_pdf_signature(client):
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.pdf", b"not-a-pdf", "application/pdf")},
+    )
+    assert response.status_code == 422
+
+
+def test_research_pdf_rejects_wrong_extension(client):
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.docx", b"%PDF-1.7", "application/pdf")},
+    )
+    assert response.status_code == 415
+
+
+def test_research_pdf_enforces_page_limit_and_cleans_up(client, monkeypatch):
+    class FakePage:
+        def extract_text(self):
+            return "text"
+
+    class FakeReader:
+        def __init__(self, stream, strict=False):
+            self.is_encrypted = False
+            self.pages = [FakePage(), FakePage()]
+
+    monkeypatch.setattr(main, "PdfReader", FakeReader)
+    monkeypatch.setattr(main, "MAX_RESEARCH_PAGES", 1)
+    response = client.post(
+        "/api/v1/research/documents",
+        files={"file": ("paper.pdf", b"%PDF-1.7 content", "application/pdf")},
+    )
+    assert response.status_code == 413
+    assert not list((main.DATA_ROOT / "research").glob("*"))
+
+
+def test_research_document_listing_and_invalid_ids(client):
+    assert client.get("/api/v1/research/documents").json()["count"] == 0
+    assert client.get("/api/v1/research/documents/not-valid").status_code == 400
+    assert client.get(f"/api/v1/research/documents/{'a' * 32}").status_code == 404
+
+
+def test_research_library_search_returns_page_provenance(client):
+    research_dir = main.RESEARCH_DIR
+    document_id = "b" * 32
+    document_dir = research_dir / document_id
+    document_dir.mkdir(parents=True, exist_ok=True)
+    (document_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-therapy.pdf"},
+        "pages": [
+            {"page_number": 1, "text": "CAR T-cell therapy showed durable response.", "character_count": 43},
+            {"page_number": 2, "text": "Methods included flow cytometry and viability analysis.", "character_count": 54},
+        ],
+    }), encoding="utf-8")
+    response = client.get("/api/v1/research/search?q=CAR%20T-cell")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["count"] == 1
+    assert body["results"][0]["filename"] == "cell-therapy.pdf"
+    assert body["results"][0]["page_number"] == 1
+    assert body["results"][0]["evidence_location"] == "page 1"
+    assert body["cloud_processing"] is False
+
+
+def test_research_library_search_validates_query_and_result_limit(client):
+    assert client.get("/api/v1/research/search?q=x").status_code == 422
+    assert client.get("/api/v1/research/search?q=cell&max_results=101").status_code == 422
+    assert client.get("/api/v1/research/search?q=missing").json()["count"] == 0
+
+
+
+def test_research_section_detection_keeps_page_provenance():
+    pages = [
+        {"page_number": 1, "text": "ABSTRACT\nWe evaluated a cell therapy approach.\nINTRODUCTION\nBackground details."},
+        {"page_number": 2, "text": "METHODS\nPatients were enrolled.\nRESULTS\nResponse was observed."},
+    ]
+    sections = main.extract_research_sections(pages)
+    assert [section["heading"] for section in sections] == ["Abstract", "Introduction", "Methods", "Results"]
+    assert sections[0]["page_start"] == 1
+    assert sections[1]["page_end"] == 1
+    assert sections[2]["page_start"] == 2
+    assert "Patients were enrolled." in sections[2]["text"]
+    assert sections[2]["detection_method"] == "standalone_heading_heuristic"
+
+
+def test_research_section_detection_does_not_infer_missing_sections():
+    sections = main.extract_research_sections([
+        {"page_number": 1, "text": "A paragraph about cell therapy without formal headings."}
+    ])
+    assert sections == []
+
+
+
+def test_research_evidence_matrix_extracts_keyword_evidence_with_provenance(client):
+    document_id = "a" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"filename": "evidence-paper.pdf", "page_count": 9},
+        "sections": [
+            {
+                "heading": "Methods", "heading_as_found": "METHODS",
+                "page_start": 3, "page_end": 4,
+                "text": "This was a prospective cohort study. Patients received CAR T-cell infusion. The control group received standard of care.",
+            },
+            {
+                "heading": "Results", "heading_as_found": "RESULTS",
+                "page_start": 5, "page_end": 5,
+                "text": "The primary endpoint was overall response rate. Overall survival increased with a hazard ratio of 0.72.",
+            },
+        ],
+        "pages": [],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/evidence-matrix/{document_id}")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["filename"] == "evidence-paper.pdf"
+    assert body["cloud_processing"] is False
+    assert body["matrix"]["study_design"][0]["page_start"] == 3
+    assert "prospective cohort" in body["matrix"]["study_design"][0]["text"]
+    assert body["matrix"]["population"][0]["section"] == "Methods"
+    assert "CAR T-cell infusion" in body["matrix"]["intervention"][0]["text"]
+    assert body["matrix"]["comparator"][0]["page_end"] == 4
+    assert body["matrix"]["outcomes"][0]["page_start"] == 5
+    assert any("not validated study annotations" in item for item in body["limitations"])
+
+
+def test_research_evidence_matrix_uses_exact_page_match_when_available(client):
+    document_id = "e" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=True)
+    evidence = "The primary endpoint was overall response rate."
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"filename": "page-evidence.pdf", "page_count": 4},
+        "sections": [{
+            "heading": "Results", "heading_as_found": "RESULTS",
+            "page_start": 2, "page_end": 4,
+            "text": f"An unrelated sentence. {evidence}",
+        }],
+        "pages": [
+            {"page_number": 2, "text": "An unrelated sentence."},
+            {"page_number": 3, "text": f"Results\n{evidence}"},
+            {"page_number": 4, "text": "A later discussion."},
+        ],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/evidence-matrix/{document_id}")
+    body = response.json()
+    item = body["matrix"]["outcomes"][0]
+    assert response.status_code == 200
+    assert item["page_start"] == item["page_end"] == 3
+    assert item["page_match_method"] == "exact_normalized_text_match"
+    assert any("exact normalized text match" in value for value in body["limitations"])
+
+
+def test_research_evidence_matrix_validates_document_and_reports_empty_fields(client):
+    assert client.get(f"/api/v1/research/evidence-matrix/{'f' * 32}").status_code == 404
+    assert client.get("/api/v1/research/evidence-matrix/not-valid").status_code == 400
+    document_id = "b" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"filename": "plain.pdf"},
+        "sections": [{"heading": "Abstract", "page_start": 1, "page_end": 1, "text": "A general statement with no recognized evidence labels."}],
+        "pages": [],
+    }), encoding="utf-8")
+    body = client.get(f"/api/v1/research/evidence-matrix/{document_id}").json()
+    assert body["matrix"] == {}
+    assert body["evidence_count"] == 0
+    assert any("absent field" in item for item in body["limitations"])
+
+
+def test_research_evidence_compare_aligns_provenance_without_synthesis(client):
+    ids = ["1" * 32, "2" * 32]
+    papers = [
+        {
+            "filename": "trial-a.pdf",
+            "metadata": {"filename": "trial-a.pdf", "page_count": 5},
+            "sections": [{"heading": "Methods", "heading_as_found": "METHODS",
+                          "page_start": 2, "page_end": 3,
+                          "text": "This was a prospective cohort study. Patients received CAR T-cell infusion."}],
+            "pages": [{"page_number": 2, "text": "This was a prospective cohort study."},
+                      {"page_number": 3, "text": "Patients received CAR T-cell infusion."}],
+        },
+        {
+            "filename": "trial-b.pdf",
+            "metadata": {"filename": "trial-b.pdf", "page_count": 7},
+            "sections": [{"heading": "Results", "heading_as_found": "RESULTS",
+                          "page_start": 6, "page_end": 7,
+                          "text": "Overall survival increased in the treated group."}],
+            "pages": [{"page_number": 6, "text": "Overall survival increased in the treated group."}],
+        },
+    ]
+    for document_id, paper in zip(ids, papers):
+        directory = main.RESEARCH_DIR / document_id
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "document.json").write_text(json.dumps({
+            "metadata": paper["metadata"], "sections": paper["sections"], "pages": paper["pages"],
+        }), encoding="utf-8")
+
+    response = client.get(f"/api/v1/research/evidence-compare?document_ids={','.join(ids)}")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["document_count"] == 2
+    assert body["evidence_count"] >= 3
+    assert body["categories"]["study_design"][0]["filename"] == "trial-a.pdf"
+    assert body["categories"]["study_design"][0]["page_start"] == 2
+    assert body["categories"]["results"][0]["document_id"] == ids[1]
+    assert body["cloud_processing"] is False
+    assert any("No pooled effect" in item for item in body["limitations"])
+
+
+def test_research_evidence_compare_validates_selection_and_missing_documents(client):
+    assert client.get("/api/v1/research/evidence-compare?document_ids=bad").status_code == 422
+    assert client.get(f"/api/v1/research/evidence-compare?document_ids={'a' * 32},{'b' * 32}").status_code == 404
+    assert client.get(f"/api/v1/research/evidence-compare?document_ids={'z' * 32},{'b' * 32}").status_code == 400
+
+
+def test_research_compare_aligns_sections_without_claiming_synthesis(client):
+    ids = ["c" * 32, "d" * 32]
+    papers = [
+        {"filename": "paper-a.pdf", "sections": [
+            {"heading": "Methods", "heading_as_found": "METHODS", "page_start": 2, "page_end": 3, "text": "Flow cytometry was used."},
+            {"heading": "Results", "heading_as_found": "RESULTS", "page_start": 4, "page_end": 4, "text": "Viability increased."},
+        ]},
+        {"filename": "paper-b.pdf", "sections": [
+            {"heading": "Methods", "heading_as_found": "Materials and Methods", "page_start": 5, "page_end": 6, "text": "Cells were assessed by flow cytometry."},
+        ]},
+    ]
+    for document_id, paper in zip(ids, papers):
+        directory = main.RESEARCH_DIR / document_id
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "document.json").write_text(json.dumps({
+            "metadata": {"filename": paper["filename"], "page_count": 8},
+            "sections": paper["sections"],
+            "pages": [],
+        }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/compare?document_ids={','.join(ids)}")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["document_count"] == 2
+    assert body["documents"][0]["sections"]["Methods"][0]["page_start"] == 2
+    assert "Results" not in body["documents"][1]["sections"]
+    assert "does not judge study quality" in body["limitations"][0]
+    assert body["cloud_processing"] is False
+
+
+def test_research_compare_requires_two_to_ten_valid_documents(client):
+    assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32}").status_code == 422
+    assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32},not-valid").status_code == 400
+    assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32},{'f' * 32}").status_code == 404
+
+
+
+def test_research_knowledge_graph_includes_office_documents_with_block_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    document_id = "a" * 32
+    office_root = tmp_path / "documents"
+    office_root.mkdir()
+    (office_root / f"{document_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-therapy-review.docx", "format": "docx"},
+        "blocks": [
+            {
+                "source_type": "paragraph",
+                "source_index": 4,
+                "heading_level": "Heading 2",
+                "text": "Mitochondria regulate phosphorylation and phosphorylation supports ATP production.",
+            },
+            {
+                "source_type": "table_row",
+                "source_index": 2,
+                "row_index": 3,
+                "text": "Phosphorylation | mitochondrial ATP",
+            },
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["processed_office_document_count"] == 1
+    assert body["available_office_document_count"] == 1
+    node = next(item for item in body["nodes"] if item["label"].casefold() == "phosphorylation")
+    assert "office_document" in node["source_types"]
+    assert node["office_document_count"] == 1
+    assert node["research_document_count"] == 0
+    assert node["document_ids"] == [document_id]
+    assert any(
+        item["filename"] == "cell-therapy-review.docx"
+        and item["office_source_type"] == "paragraph"
+        and item["source_index"] == 4
+        and item["heading_level"] == "Heading 2"
+        for item in node["evidence"]
+    )
+    assert any(
+        item.get("office_source_type") == "table_row" and item.get("row_index") == 3
+        for item in node["evidence"]
+    )
+    assert any(edge["relation"] == "co-mentioned-in-office-paragraph" for edge in body["edges"])
+    assert any(edge["relation"] == "co-mentioned-in-office-table-row" for edge in body["edges"])
+    assert body["cloud_processing"] is False
+
+
+def test_research_knowledge_graph_skips_malformed_office_documents(client, monkeypatch, tmp_path):
+    import json
+
+    office_root = tmp_path / "documents"
+    office_root.mkdir()
+    (office_root / "broken.json").write_text("{not-json", encoding="utf-8")
+    (office_root / "wrong-shape.json").write_text(json.dumps({"metadata": [], "blocks": {}}), encoding="utf-8")
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    assert response.json()["processed_office_document_count"] == 0
+    assert response.json()["nodes"] == []
+
+
+def test_research_knowledge_graph_preserves_pptx_slide_and_shape_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    document_id = "b" * 32
+    office_root = tmp_path / "documents"
+    office_root.mkdir()
+    (office_root / f"{document_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-therapy-slides.pptx", "format": "pptx"},
+        "blocks": [
+            {
+                "source_type": "slide_text",
+                "source_index": 6,
+                "shape_index": 3,
+                "text": "Hematopoietic transplantation requires cryopreservation.",
+            },
+            {
+                "source_type": "slide_table_row",
+                "source_index": 6,
+                "shape_index": 5,
+                "row_index": 2,
+                "text": "Cryopreservation | viability | recovery",
+            },
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    node = next(item for item in body["nodes"] if item["label"].casefold() == "cryopreservation")
+    assert node["office_document_count"] == 1
+    assert any(
+        item["office_source_type"] == "slide_text"
+        and item["source_index"] == 6
+        and item["shape_index"] == 3
+        for item in node["evidence"]
+    )
+    assert any(
+        item["office_source_type"] == "slide_table_row"
+        and item["source_index"] == 6
+        and item["shape_index"] == 5
+        and item["row_index"] == 2
+        for item in node["evidence"]
+    )
+    relations = {edge["relation"] for edge in body["edges"]}
+    assert "co-mentioned-in-office-slide-shape" in relations
+    assert "co-mentioned-in-office-slide-table-row" in relations
+
+
+def test_research_library_search_ranks_pdf_and_office_evidence_with_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    pdf_id = "1" * 32
+    pdf_dir = research_root / pdf_id
+    pdf_dir.mkdir()
+    (pdf_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": pdf_id, "filename": "mitochondria-review.pdf"},
+        "sections": [{"heading": "Results", "page_start": 2, "page_end": 2}],
+        "pages": [
+            {"page_number": 1, "text": "A brief background about cell therapy."},
+            {"page_number": 2, "text": "Mitochondrial oxidative phosphorylation supports cellular ATP production."},
+        ],
+    }), encoding="utf-8")
+    docx_id = "2" * 32
+    (office_root / f"{docx_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": docx_id, "filename": "mitochondria-notes.docx", "format": "docx"},
+        "blocks": [{
+            "source_type": "paragraph", "source_index": 5,
+            "heading_level": "Heading 2",
+            "text": "Mitochondrial pathways regulate cellular energy.",
+        }],
+    }), encoding="utf-8")
+    pptx_id = "3" * 32
+    (office_root / f"{pptx_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": pptx_id, "filename": "cell-metabolism.pptx", "format": "pptx"},
+        "blocks": [{
+            "source_type": "slide_text", "source_index": 7, "shape_index": 2,
+            "text": "Oxidative phosphorylation produces ATP.",
+        }],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+
+    response = client.get("/api/v1/research/search?q=mitochondrial%20oxidative%20phosphorylation&max_results=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["method"] == "local_bm25_hybrid_library_search"
+    assert body["cloud_processing"] is False
+    assert body["corpus_units"] == 4
+    assert {item["source_type"] for item in body["results"]} == {"research_pdf", "office_document"}
+    pdf_result = next(item for item in body["results"] if item["source_type"] == "research_pdf")
+    assert pdf_result["filename"] == "mitochondria-review.pdf"
+    assert pdf_result["page_number"] == 2
+    assert pdf_result["section"] == "Results"
+    assert pdf_result["evidence_location"] == "page 2"
+    office_results = [item for item in body["results"] if item["source_type"] == "office_document"]
+    assert any(item["evidence_location"] == "paragraph 5" for item in office_results)
+    assert any(item["evidence_location"] == "slide 7, shape 2" for item in office_results)
+    assert all(item["score"] > 0 and item["matched_terms"] for item in body["results"])
+    assert "not semantic" in body["limitations"][0]
+
+
+def test_research_library_search_handles_empty_and_malformed_office_sources(client, monkeypatch, tmp_path):
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    (office_root / "bad.json").write_text("{broken", encoding="utf-8")
+    (office_root / "wrong-shape.json").write_text(json.dumps({"metadata": [], "blocks": {}}), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    response = client.get("/api/v1/research/search?q=cell")
+    assert response.status_code == 200
+    assert response.json()["count"] == 0
+    assert response.json()["corpus_units"] == 0
+    assert response.json()["cloud_processing"] is False
+
+
+def test_research_library_hybrid_mode_can_retrieve_semantically_related_nonmatching_terms(client, monkeypatch, tmp_path):
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    for document_id, filename, text in [
+        ("a" * 32, "heart-failure.pdf", "Cardiac pump dysfunction reduces ventricular output."),
+        ("b" * 32, "kidney-study.pdf", "Renal filtration regulates electrolyte balance."),
+    ]:
+        folder = research_root / document_id
+        folder.mkdir()
+        (folder / "document.json").write_text(json.dumps({
+            "metadata": {"document_id": document_id, "filename": filename},
+            "pages": [{"page_number": 4, "text": text}],
+            "sections": [{"heading": "Results", "page_start": 4, "page_end": 4}],
+        }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    monkeypatch.setattr(main, "_semantic_search_scores", lambda query, corpus: ([0.91, 0.18], None))
+    response = client.get("/api/v1/research/search?q=heart%20failure&mode=hybrid&max_results=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["semantic_enabled"] is True
+    assert body["retrieval_mode"] == "hybrid_bm25_semantic_rrf"
+    assert body["results"][0]["filename"] == "heart-failure.pdf"
+    assert body["results"][0]["match_type"] == "hybrid_semantic"
+    assert body["results"][0]["semantic_score"] == 0.91
+    assert body["results"][0]["page_number"] == 4
+    assert body["cloud_processing"] is False
+
+
+def test_research_library_hybrid_mode_falls_back_to_bm25_when_local_model_unavailable(client, monkeypatch, tmp_path):
+    research_root = tmp_path / "research"
+    office_root = tmp_path / "documents"
+    research_root.mkdir()
+    office_root.mkdir()
+    folder = research_root / ("c" * 32)
+    folder.mkdir()
+    (folder / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": "c" * 32, "filename": "cell-study.pdf"},
+        "pages": [{"page_number": 2, "text": "Stem cell differentiation supports tissue repair."}],
+        "sections": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    monkeypatch.setattr(main, "_semantic_search_scores", lambda query, corpus: (None, "optional_fastembed_dependency_missing"))
+    response = client.get("/api/v1/research/search?q=stem%20cell&mode=hybrid")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["semantic_enabled"] is False
+    assert body["retrieval_mode"] == "bm25"
+    assert body["semantic_fallback_reason"] == "optional_fastembed_dependency_missing"
+    assert body["results"][0]["filename"] == "cell-study.pdf"
+    assert body["results"][0]["match_type"] == "bm25_lexical"

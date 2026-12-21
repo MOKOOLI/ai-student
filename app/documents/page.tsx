@@ -1,0 +1,176 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+type DocumentMeta = {
+  document_id: string;
+  filename: string;
+  format: "docx" | "pptx";
+  file_size_bytes: number;
+  block_count: number;
+  extracted_characters: number;
+  created_at: string;
+  cloud_processing: false;
+};
+type DocumentBlock = {
+  source_type: string;
+  source_index: number;
+  shape_index?: number;
+  row_index?: number;
+  heading_level?: string | null;
+  text: string;
+};
+type SearchResult = {
+  document_id: string;
+  filename: string;
+  format: string;
+  source_type: string;
+  source_index: number;
+  row_index?: number;
+  shape_index?: number;
+  excerpt: string;
+  match_type: string;
+  matched_terms: string[];
+  score: number;
+};
+type StoredDocument = { metadata: DocumentMeta; blocks: DocumentBlock[] };
+
+export default function DocumentsPage() {
+  const [documents, setDocuments] = useState<DocumentMeta[]>([]);
+  const [selected, setSelected] = useState<StoredDocument | null>(null);
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [query, setQuery] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const loadDocuments = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/documents`);
+      if (!response.ok) throw new Error(`Document library returned HTTP ${response.status}`);
+      const body = await response.json();
+      setDocuments(body.documents || []);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not connect to the local AI engine.");
+    }
+  }, []);
+
+  useEffect(() => { void loadDocuments(); }, [loadDocuments]);
+
+  async function uploadDocument(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file) return;
+    setBusy("upload");
+    setError("");
+    setNotice("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch(`${API_BASE}/api/v1/documents`, { method: "POST", body: form });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || `Upload failed (HTTP ${response.status})`);
+      setNotice(`Indexed ${body.filename}: ${body.block_count} text blocks and ${body.extracted_characters.toLocaleString()} characters. Processing stayed local.`);
+      setFile(null);
+      const picker = document.getElementById("office-document-file") as HTMLInputElement | null;
+      if (picker) picker.value = "";
+      await loadDocuments();
+      await openDocument(body.document_id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Document upload failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function openDocument(id: string) {
+    setBusy("read");
+    setError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/documents/${encodeURIComponent(id)}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || "Could not open this document.");
+      setSelected(body);
+      setResults([]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not open this document.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function searchDocuments(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (query.trim().length < 2) return;
+    setBusy("search");
+    setError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/documents/search?q=${encodeURIComponent(query.trim())}&max_results=50`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || "Search failed.");
+      setResults(body.results || []);
+      setSelected(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Search failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <main className="documents-page">
+      <header className="documents-header">
+        <a href="/" className="documents-back">← AI Student</a>
+        <span className="documents-eyebrow">LOCAL-FIRST LEARNING LIBRARY</span>
+        <h1>Documents &amp; lecture notes</h1>
+        <p>Bring Word notes and PowerPoint lectures into one searchable study library. Source locations are preserved so you can trace each excerpt.</p>
+        <span className="documents-privacy">LOCAL PROCESSING · NO CLOUD UPLOAD</span>
+      </header>
+
+      <section className="documents-panel">
+        <h2>Add a learning document</h2>
+        <p>Supported formats: DOCX and PPTX. Maximum upload size: 30 MB.</p>
+        <form className="documents-upload" onSubmit={uploadDocument}>
+          <input id="office-document-file" type="file" accept=".docx,.pptx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+          <button type="submit" disabled={!file || !!busy}>{busy === "upload" ? "Indexing locally…" : "Add to library"}</button>
+        </form>
+      </section>
+
+      <section className="documents-panel">
+        <div className="documents-section-head"><div><h2>Search all documents</h2><p>Ranked offline BM25 search with source references and matched terms.</p></div><span>{documents.length} FILES</span></div>
+        <form className="documents-search" onSubmit={searchDocuments}>
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setHasSearched(false); setResults([]); }} minLength={2} maxLength={120} placeholder="Search a concept, phrase, or topic…" aria-label="Search documents" />
+          <button type="submit" disabled={query.trim().length < 2 || !!busy}>{busy === "search" ? "Searching…" : "Search"}</button>
+        </form>
+        {results.length > 0 && <div className="documents-results">{results.map((item, index) => <button className="documents-result" type="button" key={`${item.document_id}-${index}`} onClick={() => openDocument(item.document_id)}>
+          <span><b>{item.filename}</b><small>{item.format.toUpperCase()} · {item.source_type.replaceAll("_", " ")} · {item.format === "pptx" ? "Slide" : "Block"} {item.source_index}{item.shape_index ? ` · Shape ${item.shape_index}` : ""}{item.row_index ? ` · Row ${item.row_index}` : ""} · BM25 {item.score.toFixed(2)} · Matched: {item.matched_terms.join(", ")}</small></span>
+          <p>{item.excerpt}</p>
+        </button>)}</div>}
+        {hasSearched && results.length === 0 && !busy && <p className="documents-muted">No matching text was found in the indexed documents.</p>}
+      </section>
+
+      <section className="documents-panel">
+        <div className="documents-section-head"><div><h2>Your library</h2><p>Open a document to inspect extracted text and provenance.</p></div><button className="documents-refresh" type="button" onClick={loadDocuments} disabled={!!busy}>Refresh</button></div>
+        {documents.length === 0 ? <p className="documents-muted">No Office documents indexed yet. Add a DOCX or PPTX above.</p> : <div className="documents-list">{documents.map((item) => <button className={selected?.metadata.document_id === item.document_id ? "documents-file active" : "documents-file"} type="button" key={item.document_id} onClick={() => openDocument(item.document_id)}>
+          <span className="documents-file-type">{item.format.toUpperCase()}</span><span className="documents-file-name"><b>{item.filename}</b><small>{item.block_count} blocks · {item.extracted_characters.toLocaleString()} characters · {new Date(item.created_at).toLocaleDateString()}</small></span><span>Open ↗</span>
+        </button>)}</div>}
+      </section>
+
+      {selected && <section className="documents-panel documents-reader">
+        <div className="documents-section-head"><div><h2>{selected.metadata.filename}</h2><p>{selected.metadata.format.toUpperCase()} · {selected.blocks.length} extracted blocks</p></div><button className="documents-refresh" type="button" onClick={() => setSelected(null)}>Close</button></div>
+        {selected.blocks.map((block, index) => <article className="documents-block" key={`${block.source_type}-${block.source_index}-${block.row_index || index}`}>
+          <span>{block.source_type.replaceAll("_", " ")} · {selected.metadata.format.toUpperCase()} {block.source_index}{block.shape_index ? ` · Shape ${block.shape_index}` : ""}{block.row_index ? ` · Row ${block.row_index}` : ""}{block.heading_level ? ` · ${block.heading_level}` : ""}</span>
+          <p>{block.text}</p>
+        </article>)}
+      </section>}
+
+      {error && <p className="documents-error" role="alert">{error}</p>}
+      {notice && <p className="documents-notice" role="status">{notice}</p>}
+      <p className="documents-disclaimer">Current extraction covers text and table rows only. Embedded images, diagrams, speaker notes and media are not included. Search uses lexical BM25 ranking, not semantic understanding; verify important information against the original file.</p>
+    </main>
+  );
+}
