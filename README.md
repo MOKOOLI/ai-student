@@ -67,9 +67,9 @@ Next.js App Router frontend:
 - `POST /api/v1/documents` — upload a DOCX or PPTX for local text extraction.
 - `GET /api/v1/documents` — list indexed Office documents and metadata.
 - `GET /api/v1/documents/{document_id}` — retrieve extracted blocks with paragraph/table or slide/shape provenance.
-- `GET /api/v1/documents/search?q=term&max_results=20` — literal case-insensitive search with source-location metadata.
+- `GET /api/v1/documents/search?q=term&max_results=20` — local BM25-ranked lexical search with matched terms, relevance scores and paragraph/table or slide/shape provenance.
 - Default upload limit: 30 MB; expanded Office archive limit: 100 MB; extracted text limit: 2,000,000 characters. Configure with `AI_STUDENT_MAX_DOCUMENT_MB`.
-- Embedded images, diagrams, speaker notes and media are not extracted; search is literal, not semantic.
+- Embedded images, diagrams, speaker notes and media are not extracted; BM25 ranks lexical term overlap but does not provide semantic retrieval.
 
 ## Research PDF API
 
