@@ -43,7 +43,8 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [x] Research PDF foundation: local upload, listing, page reader, BM25-ranked cross-source search across PDF/DOCX/PPTX and section alignment
 - [x] Per-paper evidence matrix with transparent keyword extraction and exact-page matching where possible
 - [x] Cross-paper evidence alignment across 2–10 PDFs, retaining document/section/page provenance and explicitly avoiding pooled conclusions (new API/UI tests submitted to CI)
-- [ ] Research Assistant with semantic retrieval and scientifically validated extraction
+- [ ] Research Assistant with scientifically validated extraction
+- [x] Optional local multilingual-E5 semantic reranking for PDF/Office research search, fused with BM25; CPU inference, opt-in configuration, dependency/model failure fallback and deterministic API coverage
 - [x] Unified local BM25 retrieval across PDF pages and Office blocks with ranked scores, matched terms and page/paragraph/table/slide/shape provenance (96 API tests pass; web typecheck/build pass; on-device verification pending)\n- [x] First offline BM25-ranked lexical retrieval for Office documents with matched-term explanations and source provenance (CI verification pending)
 - [ ] DOI/metadata enrichment and citation tracking for external research sources
 - [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
