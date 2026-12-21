@@ -30,8 +30,11 @@ type SearchResult = {
   source_type: string;
   source_index: number;
   row_index?: number;
+  shape_index?: number;
   excerpt: string;
   match_type: string;
+  matched_terms: string[];
+  score: number;
 };
 type StoredDocument = { metadata: DocumentMeta; blocks: DocumentBlock[] };
 
