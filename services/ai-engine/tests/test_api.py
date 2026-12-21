@@ -1635,3 +1635,52 @@ def test_research_knowledge_graph_skips_malformed_office_documents(client, monke
     assert response.status_code == 200
     assert response.json()["processed_office_document_count"] == 0
     assert response.json()["nodes"] == []
+
+
+def test_research_knowledge_graph_preserves_pptx_slide_and_shape_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    document_id = "b" * 32
+    office_root = tmp_path / "documents"
+    office_root.mkdir()
+    (office_root / f"{document_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-therapy-slides.pptx", "format": "pptx"},
+        "blocks": [
+            {
+                "source_type": "slide_text",
+                "source_index": 6,
+                "shape_index": 3,
+                "text": "Hematopoietic transplantation requires cryopreservation.",
+            },
+            {
+                "source_type": "slide_table_row",
+                "source_index": 6,
+                "shape_index": 5,
+                "row_index": 2,
+                "text": "Cryopreservation | viability | recovery",
+            },
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    node = next(item for item in body["nodes"] if item["label"].casefold() == "cryopreservation")
+    assert node["office_document_count"] == 1
+    assert any(
+        item["office_source_type"] == "slide_text"
+        and item["source_index"] == 6
+        and item["shape_index"] == 3
+        for item in node["evidence"]
+    )
+    assert any(
+        item["office_source_type"] == "slide_table_row"
+        and item["source_index"] == 6
+        and item["shape_index"] == 5
+        and item["row_index"] == 2
+        for item in node["evidence"]
+    )
+    relations = {edge["relation"] for edge in body["edges"]}
+    assert "co-mentioned-in-office-slide-shape" in relations
+    assert "co-mentioned-in-office-slide-table-row" in relations
