@@ -640,18 +640,23 @@ export default function Home() {
     }
   }
 
-  async function loadTargetedReviewEvidence(label: string) {
+  async function loadTargetedReviewEvidence(label: string, jobIds: string[]) {
     setBusy("targeted-review");
     setError("");
     setTargetedReviewLabel(label);
     setTargetedReviewEvidence([]);
     try {
-      const response = await fetch(`${API}/api/v1/knowledge-graph?max_jobs=100&max_concepts=120`);
-      if (!response.ok) throw new Error(await readError(response));
-      const data = await response.json() as { nodes: Array<{ label: string; evidence: TargetedReviewEvidence[] }> };
-      const node = data.nodes.find((item) => item.label.trim().toLocaleLowerCase() === label.trim().toLocaleLowerCase());
-      setTargetedReviewEvidence(node?.evidence || []);
-      setNotice(node?.evidence?.length ? `Found ${node.evidence.length} source moments for ${label}.` : `No indexed source moments were found for ${label}.`);
+      const selectedJobIds = jobIds.slice(0, 20);
+      const results = await Promise.all(selectedJobIds.map(async (jobId) => {
+        const response = await fetch(`${API}/api/v1/videos/${jobId}/knowledge-graph?max_concepts=120`);
+        if (!response.ok) throw new Error(await readError(response));
+        const data = await response.json() as { nodes: Array<{ label: string; evidence: Array<Omit<TargetedReviewEvidence, "job_id">> }> };
+        const node = data.nodes.find((item) => item.label.trim().toLocaleLowerCase() === label.trim().toLocaleLowerCase());
+        return (node?.evidence || []).map((item) => ({ ...item, job_id: jobId }));
+      }));
+      const evidence = results.flat().sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
+      setTargetedReviewEvidence(evidence);
+      setNotice(evidence.length ? `Found ${evidence.length} source moments for ${label} across ${selectedJobIds.length} lectures.` : `No exact-label source moments were found for ${label}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load source moments for targeted review.");
     } finally {
@@ -1169,7 +1174,7 @@ export default function Home() {
               <div><b>{concept.label}</b><small>{concept.lecture_count} lecture{concept.lecture_count === 1 ? "" : "s"} · {concept.flashcard_count} cards · {concept.review_events} review records</small></div>
               <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts + concept.incorrect_exam_attempts}</strong><small>incorrect</small><strong>{concept.exam_attempts}</strong><small>AI exam</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
               <span className={concept.signal === "repeated_quiz_errors" || concept.signal === "repeated_exam_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
-              <button type="button" disabled={!!busy} onClick={() => loadTargetedReviewEvidence(concept.label)}>{busy === "targeted-review" && targetedReviewLabel === concept.label ? "Finding sources…" : "Review source moments"}</button>
+              <button type="button" disabled={!!busy} onClick={() => loadTargetedReviewEvidence(concept.label, concept.job_ids)}>{busy === "targeted-review" && targetedReviewLabel === concept.label ? "Finding sources…" : "Review source moments"}</button>
             </article>)}</div> : <p className="search-empty">No concept-level learning activity is available yet. Process lectures and complete reviews or quizzes first.</p>}
             {targetedReviewLabel && <div className="study-guide-output"><div className="study-guide-toolbar"><span>TARGETED REVIEW · {targetedReviewLabel}</span><span>{targetedReviewEvidence.length} source moments</span></div>{targetedReviewEvidence.length ? <div className="event-list">{targetedReviewEvidence.map((item, index) => <button className="event-row" type="button" key={`${item.job_id}-${item.timestamp_seconds}-${index}`} onClick={() => seek(item.timestamp_seconds)}><span>{timecode(item.timestamp_seconds)} · {item.source} · {item.job_id.slice(0, 8)}</span><small>{item.text}</small></button>)}</div> : <p className="search-footnote">No matching evidence was returned. The knowledge graph uses exact extracted labels and may omit concepts outside its current extraction limit.</p>}</div>}
             {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
