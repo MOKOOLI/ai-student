@@ -49,7 +49,7 @@ type KnowledgeNode = { id: string; label: string; mentions: number; sources: str
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
-type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
+type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number; last_reviewed_at: string | null; signal: string };
 type ResearchKnowledgeGraph = {
   processed_lecture_count: number; processed_document_count: number; processed_office_document_count: number; available_office_document_count: number; concept_count: number;
   relationship_count: number; cross_source_concept_count: number;
@@ -72,7 +72,7 @@ type ResearchDocument = { recognized_sections?: number; document_id: string; fil
 type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
 type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
 
-type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
+type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
 
 type StudyPlan = {
   progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
@@ -1133,18 +1133,19 @@ export default function Home() {
             <div className="plan-metrics analytics-metrics">
               <div><strong>{learningAnalytics.processed_lecture_count}</strong><small>Lectures analyzed</small></div>
               <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
-              <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts}</strong><small>Incorrect attempts</small></div>
+              <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts + learningAnalytics.summary.incorrect_exam_attempts}</strong><small>Incorrect answers</small></div>
             </div>
             <div className="kg-metrics">
               <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
               <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
               <span><b>{learningAnalytics.summary.quiz_attempts}</b> quiz attempts</span>
+              <span><b>{learningAnalytics.summary.exam_attempts}</b> AI exam attempts</span>
               <span><b>{learningAnalytics.concepts.length}</b> concepts shown</span>
             </div>
             {learningAnalytics.concepts.length ? <div className="analytics-concept-list">{learningAnalytics.concepts.map((concept) => <article className="analytics-concept" key={concept.concept_id}>
               <div><b>{concept.label}</b><small>{concept.lecture_count} lecture{concept.lecture_count === 1 ? "" : "s"} · {concept.flashcard_count} cards · {concept.review_events} review records</small></div>
-              <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts}</strong><small>incorrect</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
-              <span className={concept.signal === "repeated_quiz_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
+              <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts + concept.incorrect_exam_attempts}</strong><small>incorrect</small><strong>{concept.exam_attempts}</strong><small>AI exam</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
+              <span className={concept.signal === "repeated_quiz_errors" || concept.signal === "repeated_exam_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
             </article>)}</div> : <p className="search-empty">No concept-level learning activity is available yet. Process lectures and complete reviews or quizzes first.</p>}
             {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
             <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
