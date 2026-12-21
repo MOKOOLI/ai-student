@@ -44,13 +44,13 @@ type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_
 
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
 type ResearchKnowledgeGraph = {
-  processed_lecture_count: number; processed_document_count: number; concept_count: number;
+  processed_lecture_count: number; processed_document_count: number; processed_office_document_count: number; available_office_document_count: number; concept_count: number;
   relationship_count: number; cross_source_concept_count: number;
   nodes: Array<{
     id: string; label: string; mentions: number; source_types: string[];
     job_ids: string[]; document_ids: string[]; lecture_count: number;
-    research_document_count: number; cross_source: boolean;
-    evidence: Array<{ source_type: string; job_id?: string; document_id?: string; filename?: string; page_number?: number; section?: string | null; timestamp_seconds?: number; source?: string; text: string }>;
+    research_document_count: number; office_document_count: number; office_document_ids: string[]; cross_source: boolean;
+    evidence: Array<{ source_type: string; job_id?: string; document_id?: string; filename?: string; page_number?: number; section?: string | null; timestamp_seconds?: number; source_index?: number; row_index?: number; shape_index?: number; heading_level?: string | null; office_source_type?: string; format?: string; source?: string; text: string }>;
   }>;
   edges: Array<{ id: string; source: string; target: string; relation: string; weight: number }>;
   limitations: string[];
@@ -772,23 +772,23 @@ export default function Home() {
           </div>
           <section className="research-knowledge-graph">
             <div className="timeline-head">
-              <div><h3>Cross-source Knowledge Graph</h3><p>Exact-label terms shared across lecture transcripts, slide OCR and indexed research PDFs.</p></div>
+              <div><h3>Cross-source Knowledge Graph</h3><p>Exact-label terms shared across lectures, research PDFs, Word and PowerPoint files.</p></div>
               <button type="button" disabled={!!busy} onClick={buildResearchKnowledgeGraph}>{busy === "research-knowledge-graph" ? "Mapping sources…" : researchKnowledgeGraph ? "Refresh graph" : "Build cross-source graph"}</button>
             </div>
             {researchKnowledgeGraph && <>
               <div className="kg-metrics">
                 <span><b>{researchKnowledgeGraph.concept_count}</b> terms</span>
                 <span><b>{researchKnowledgeGraph.cross_source_concept_count}</b> shared across source types</span>
-                <span><b>{researchKnowledgeGraph.processed_lecture_count + researchKnowledgeGraph.processed_document_count}</b> sources scanned</span>
+                <span><b>{researchKnowledgeGraph.processed_lecture_count + researchKnowledgeGraph.processed_document_count + researchKnowledgeGraph.processed_office_document_count}</b> sources scanned</span>
               </div>
               {researchKnowledgeGraph.nodes.length > 0 ? <div className="kg-node-list">
                 {researchKnowledgeGraph.nodes.filter((node) => node.cross_source || node.mentions > 1).slice(0, 40).map((node) => <article className="kg-node" key={node.id}>
-                  <div><b>{node.label}</b><small>{node.source_types.join(" + ")} · {node.lecture_count} lecture(s) · {node.research_document_count} paper(s) · {node.mentions} extracted mentions</small>
-                    {node.evidence.slice(0, 2).map((item, index) => <small key={index}>{item.source_type === "research_paper" ? `${item.filename || "Research PDF"} · p.${item.page_number ?? "—"}${item.section ? " · " + item.section : ""}` : `Lecture ${(item.job_id || "").slice(0, 8)} · ${timecode(item.timestamp_seconds || 0)}`}</small>)}
+                  <div><b>{node.label}</b><small>{node.source_types.join(" + ")} · {node.lecture_count} lecture(s) · {node.research_document_count} paper(s) · {node.office_document_count} Office file(s) · {node.mentions} extracted mentions</small>
+                    {node.evidence.slice(0, 3).map((item, index) => <small key={index}>{item.source_type === "research_paper" ? `${item.filename || "Research PDF"} · p.${item.page_number ?? "—"}${item.section ? " · " + item.section : ""}` : item.source_type === "office_document" ? `${item.filename || "Office document"} · ${item.office_source_type === "paragraph" ? "Paragraph" : item.office_source_type === "table_row" ? "Table row" : item.office_source_type === "slide_text" ? "Slide / shape" : "Slide table row"} ${item.source_index ?? "—"}${item.row_index ? ` · row ${item.row_index}` : ""}${item.shape_index ? ` · shape ${item.shape_index}` : ""}` : `Lecture ${(item.job_id || "").slice(0, 8)} · ${timecode(item.timestamp_seconds || 0)}`}</small>)}
                   </div>
                   {node.evidence.find((item) => item.source_type === "research_paper" && item.document_id) && <button type="button" onClick={() => openResearchDocument(node.evidence.find((item) => item.source_type === "research_paper" && item.document_id)!.document_id!)}>Open paper ↗</button>}
                 </article>)}
-              </div> : <p className="search-empty">No extractable concepts were found. Add lecture transcripts or searchable PDF text.</p>}
+              </div> : <p className="search-empty">No extractable concepts were found. Add lecture transcripts, searchable PDFs, DOCX or PPTX files.</p>}
               <ul className="kg-limitations">{researchKnowledgeGraph.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
             </>}
           </section>
