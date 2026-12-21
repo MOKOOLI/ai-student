@@ -37,7 +37,7 @@ type Flashcard = { card_id: string; question: string; answer: string; source_lab
 type QuizQuestion = { quiz_id: string; card_id: string; question: string; options: string[]; source_label: string; timestamp_seconds: number; evidence: string; };
 type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
 type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
-type TutorEvidence = { evidence_id: string; source: string; timestamp_seconds: number; text: string; frame?: string | null };
+type TutorEvidence = { evidence_id: string; source: string; source_type?: string; timestamp_seconds: number; text: string; frame?: string | null; document_id?: string; filename?: string; page_number?: number; section?: string | null };
 type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
@@ -116,6 +116,7 @@ export default function Home() {
   const [tutorSessionId, setTutorSessionId] = useState("");
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
   const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
+  const [includeResearchInTutor, setIncludeResearchInTutor] = useState(false);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
   const [researchFile, setResearchFile] = useState<File | null>(null);
@@ -578,7 +579,11 @@ export default function Home() {
       const response = await fetch(`${API}/api/v1/videos/${job.job_id}/tutor`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: tutorQuestion.trim(), session_id: tutorSessionId || undefined }),
+        body: JSON.stringify({
+          question: tutorQuestion.trim(),
+          session_id: tutorSessionId || undefined,
+          include_research: includeResearchInTutor,
+        }),
       });
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
@@ -586,7 +591,9 @@ export default function Home() {
       setTutorMessages(data.history || []);
       setTutorEvidence(data.evidence || []);
       setTutorQuestion("");
-      setNotice("Personal Tutor answered using local Ollama and lecture evidence.");
+      setNotice(includeResearchInTutor
+        ? "Personal Tutor answered locally using lecture evidence and the research library."
+        : "Personal Tutor answered using local Ollama and lecture evidence.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Personal Tutor could not answer.");
     } finally {
@@ -842,12 +849,17 @@ export default function Home() {
           </button>)}</div>}
           <section className="tutor-workspace">
             <div className="timeline-head"><div><h3>Personal Tutor</h3><p>Multi-turn tutoring grounded in this lecture, using your local Ollama model.</p></div><span className="step-label">LOCAL MODEL</span></div>
+            <label className="research-compare-check tutor-research-toggle">
+              <input type="checkbox" checked={includeResearchInTutor} onChange={(event) => setIncludeResearchInTutor(event.target.checked)} disabled={!!busy || researchDocuments.length === 0} />
+              <span>Include research library ({researchDocuments.length} indexed paper{researchDocuments.length === 1 ? "" : "s"})</span>
+            </label>
+            {includeResearchInTutor && <p className="search-footnote">The tutor searches extracted text from all indexed PDFs. Paper citations show filename, page and detected section; scanned pages without extracted text are not searchable.</p>}
             {tutorMessages.length > 0 && <div className="tutor-messages">{tutorMessages.map((message, index) => <article className={message.role === "user" ? "tutor-message user" : "tutor-message assistant"} key={index}><b>{message.role === "user" ? "YOU" : "TUTOR"}</b><p>{message.content}</p></article>)}</div>}
             <form className="lecture-search" onSubmit={askPersonalTutor}>
               <input aria-label="Ask the personal tutor" value={tutorQuestion} onChange={(e) => setTutorQuestion(e.target.value)} placeholder="Ask a follow-up about this lecture…" maxLength={1000} />
               <button type="submit" disabled={!tutorQuestion.trim() || !!busy}>{busy === "tutor" ? "Thinking locally…" : "Ask tutor"}</button>
             </form>
-            {tutorEvidence.length > 0 && <div className="tutor-evidence"><b>SUPPORTING LECTURE MOMENTS</b>{tutorEvidence.map((item) => <button type="button" key={item.evidence_id} onClick={() => seek(item.timestamp_seconds)}><span>{item.evidence_id} · {timecode(item.timestamp_seconds)} · {item.source}</span><small>{item.text}</small></button>)}</div>}
+            {tutorEvidence.length > 0 && <div className="tutor-evidence"><b>SUPPORTING SOURCES</b>{tutorEvidence.map((item) => <button type="button" key={item.evidence_id} onClick={() => item.source_type === "research_paper" && item.document_id ? openResearchDocument(item.document_id) : seek(item.timestamp_seconds)}><span>{item.evidence_id} · {item.source_type === "research_paper" ? (item.filename || "Research paper") + " · Page " + (item.page_number ?? "—") + (item.section ? " · " + item.section : "") : timecode(item.timestamp_seconds) + " · " + item.source}</span><small>{item.text}</small></button>)}</div>}
             <p className="search-footnote">Requires Ollama running locally and AI_STUDENT_LLM_PROVIDER=ollama with OLLAMA_MODEL set. No cloud model is called. Answers may misinterpret transcript/OCR; verify important claims against the source.</p>
           </section>
           <section className="knowledge-graph-workspace">
