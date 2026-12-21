@@ -38,7 +38,7 @@ type StoredDocument = { metadata: DocumentMeta; blocks: DocumentBlock[] };
 export default function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentMeta[]>([]);
   const [selected, setSelected] = useState<StoredDocument | null>(null);
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const [results, setResults] = useState<SearchResult[]>([]);\n  const [hasSearched, setHasSearched] = useState(false);
   const [query, setQuery] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
@@ -139,14 +139,14 @@ export default function DocumentsPage() {
       <section className="documents-panel">
         <div className="documents-section-head"><div><h2>Search all documents</h2><p>Literal, case-insensitive text search with source references.</p></div><span>{documents.length} FILES</span></div>
         <form className="documents-search" onSubmit={searchDocuments}>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} minLength={2} maxLength={120} placeholder="Search a concept, phrase, or topic…" aria-label="Search documents" />
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setHasSearched(false); setResults([]); }} minLength={2} maxLength={120} placeholder="Search a concept, phrase, or topic…" aria-label="Search documents" />
           <button type="submit" disabled={query.trim().length < 2 || !!busy}>{busy === "search" ? "Searching…" : "Search"}</button>
         </form>
         {results.length > 0 && <div className="documents-results">{results.map((item, index) => <button className="documents-result" type="button" key={`${item.document_id}-${index}`} onClick={() => openDocument(item.document_id)}>
           <span><b>{item.filename}</b><small>{item.format.toUpperCase()} · {item.source_type.replaceAll("_", " ")} · {item.format === "pptx" ? "Slide" : "Block"} {item.source_index}{item.row_index ? ` · Row ${item.row_index}` : ""}</small></span>
           <p>{item.excerpt}</p>
         </button>)}</div>}
-        {results.length === 0 && query.trim().length >= 2 && !busy && <p className="documents-muted">No matches yet. Run the search to inspect the library.</p>}
+        {hasSearched && results.length === 0 && !busy && <p className="documents-muted">No matching text was found in the indexed documents.</p>}
       </section>
 
       <section className="documents-panel">
