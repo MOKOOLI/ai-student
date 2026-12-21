@@ -317,3 +317,45 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .research-compare-toolbar{flex-wrap:wrap}
 .research-compare-toolbar button+button{background:#edf5f0!important;border-color:#cfe1d7!important;color:#426b55!important}
 @media(max-width:620px){.research-evidence-comparison{padding:10px}}
+
+
+/* Local Office document library */
+.documents-page{width:min(1040px,calc(100% - 36px));margin:0 auto;padding:38px 0 70px;color:#243b34}
+.documents-header{padding:32px 0 28px;border-bottom:1px solid #e1ebe5}
+.documents-back{display:inline-block;margin-bottom:28px;color:#4e806b;text-decoration:none;font-size:12px;font-weight:800}
+.documents-eyebrow{display:block;color:#78968a;font-size:9px;font-weight:800;letter-spacing:.17em}
+.documents-header h1{margin:12px 0 8px;font-size:clamp(28px,5vw,42px);letter-spacing:-.04em}
+.documents-header p{max-width:680px;color:#72877d;font-size:13px;line-height:1.7}
+.documents-privacy{display:inline-block;margin-top:10px;padding:7px 10px;border:1px solid #dcebe1;border-radius:20px;color:#477a60;font-size:9px;font-weight:800;letter-spacing:.08em}
+.documents-panel{margin-top:18px;padding:22px;border:1px solid #e2ebe6;border-radius:14px;background:#fff;box-shadow:0 8px 28px #244b3910}
+.documents-panel h2{margin:0 0 5px;font-size:17px}
+.documents-panel p{color:#7b8e85;font-size:11px;line-height:1.65}
+.documents-upload,.documents-search{display:flex;gap:10px;align-items:center;margin-top:16px}
+.documents-upload input,.documents-search input{min-width:0;flex:1;padding:11px;border:1px solid #dce8e1;border-radius:8px;background:#fbfdfb;color:#365348;font-size:11px}
+.documents-upload button,.documents-search button,.documents-refresh{border:0;border-radius:8px;background:#235b49;color:#fff;padding:11px 15px;font-size:10px;font-weight:800;cursor:pointer}
+.documents-upload button:disabled,.documents-search button:disabled,.documents-refresh:disabled{opacity:.45;cursor:not-allowed}
+.documents-section-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.documents-section-head>span{color:#78968a;font-size:9px;font-weight:800;letter-spacing:.1em}
+.documents-refresh{background:#edf5ef;color:#47765f}
+.documents-list,.documents-results{display:grid;gap:7px;margin-top:15px}
+.documents-file{display:flex;align-items:center;gap:12px;width:100%;padding:12px;border:1px solid #e6eee9;border-radius:9px;background:#fff;text-align:left;color:#557064;cursor:pointer}
+.documents-file.active,.documents-file:hover{border-color:#a9c9b6;background:#f6faf7}
+.documents-file-type{display:grid;place-items:center;min-width:42px;height:34px;border-radius:7px;background:#edf5ef;color:#47775e;font-size:9px;font-weight:900}
+.documents-file-name{display:grid;gap:4px;flex:1;min-width:0}
+.documents-file-name b,.documents-result b{overflow-wrap:anywhere;color:#34594a;font-size:11px}
+.documents-file-name small,.documents-result small{color:#91a098;font-size:9px}
+.documents-file>span:last-child{font-size:9px;font-weight:800}
+.documents-result{display:block;width:100%;padding:12px;border:1px solid #e5eee8;border-radius:9px;background:#fbfdfb;text-align:left;cursor:pointer}
+.documents-result>span{display:grid;gap:4px}
+.documents-result p{margin:8px 0 0;color:#586f64}
+.documents-reader{background:#fbfdfb}
+.documents-block{padding:12px 0;border-bottom:1px solid #e8efeb}
+.documents-block:last-child{border-bottom:0}
+.documents-block>span{color:#6e9580;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
+.documents-block p{margin:6px 0 0;color:#425f51;font-size:12px;white-space:pre-wrap}
+.documents-muted{padding:12px 0}
+.documents-error,.documents-notice{margin-top:14px;padding:12px 14px;border-radius:9px;font-size:11px;line-height:1.6}
+.documents-error{background:#fff3f0;color:#9b4d3c}
+.documents-notice{background:#eef7f0;color:#3d7656}
+.documents-disclaimer{margin:18px 2px;color:#8a9b92;font-size:10px;line-height:1.7}
+@media(max-width:620px){.documents-page{width:calc(100% - 24px);padding-top:22px}.documents-panel{padding:15px}.documents-upload,.documents-search{align-items:stretch;flex-direction:column}.documents-upload button,.documents-search button{width:100%}.documents-file{gap:8px;padding:10px}.documents-file>span:last-child{display:none}}
