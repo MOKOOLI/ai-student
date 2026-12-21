@@ -1,0 +1,4 @@
+# Optional CPU-only local semantic retrieval for the Research Library.
+# Install after the base engine: pip install -r requirements-semantic.txt
+# The multilingual E5-small model is downloaded on first use and then runs locally.
+fastembed>=0.7,<1.0
