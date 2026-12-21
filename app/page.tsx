@@ -638,7 +638,7 @@ export default function Home() {
           <span className="brand-mark"><span /></span>
           <span>ai<span className="brand-accent">student</span><small>LEARNING INTELLIGENCE</small></span>
         </a>
-        <nav><a className="nav-active" href="#workspace">Workspace</a><a href="#how-it-works">How it works</a><span className="local-pill"><i /> LOCAL-FIRST</span></nav>
+        <nav><a className="nav-active" href="#workspace">Workspace</a><a href="/documents">Documents</a><a href="#how-it-works">How it works</a><span className="local-pill"><i /> LOCAL-FIRST</span></nav>
       </header>
 
       <section className="hero">
