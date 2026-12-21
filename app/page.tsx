@@ -138,7 +138,7 @@ export default function Home() {
   const [researchQuery, setResearchQuery] = useState("");
   const [researchSearch, setResearchSearch] = useState(false);
   const [researchLibraryQuery, setResearchLibraryQuery] = useState("");
-  const [researchLibraryResults, setResearchLibraryResults] = useState<Array<{document_id:string;filename:string;page_number:number;excerpt:string;match_count_on_page:number;evidence_location:string}>>([]);
+  const [researchLibraryResults, setResearchLibraryResults] = useState<Array<{document_id:string;filename:string;format:string;source_type:"research_pdf"|"office_document";page_number:number|null;section:string|null;office_source_type:string|null;source_index:number|null;row_index:number|null;shape_index:number|null;excerpt:string;match_count_on_page:number;evidence_location:string;matched_terms:string[];score:number;match_type:string}>>([]);
   const [researchLibrarySearched, setResearchLibrarySearched] = useState(false);
   const [researchCompareIds, setResearchCompareIds] = useState<string[]>([]);
   const [researchComparison, setResearchComparison] = useState<ResearchComparisonDocument[]>([]);
@@ -739,14 +739,14 @@ export default function Home() {
             <button type="button" className="primary-button" disabled={!researchFile || !!busy} onClick={uploadResearchDocument}>{busy === "research-upload" ? "Indexing…" : "Upload & index PDF"} ↗</button>
           </div>
           <form className="lecture-search research-global-search" onSubmit={(event) => { event.preventDefault(); searchResearchLibrary(); }}>
-            <input aria-label="Search all research PDFs" value={researchLibraryQuery} onChange={(event) => { setResearchLibraryQuery(event.target.value); setResearchLibrarySearched(false); }} placeholder="Search across every indexed paper…" maxLength={120} />
+            <input aria-label="Search all research and Office documents" value={researchLibraryQuery} onChange={(event) => { setResearchLibraryQuery(event.target.value); setResearchLibrarySearched(false); }} placeholder="Search across PDFs, Word and PowerPoint…" maxLength={120} />
             <button type="submit" disabled={researchLibraryQuery.trim().length < 2 || !!busy}>{busy === "research-search" ? "Searching…" : "Search library"}</button>
           </form>
           {researchLibrarySearched && <div className="research-global-results">
-            <div className="research-list-heading"><b>LIBRARY SEARCH RESULTS</b><span>{researchLibraryResults.length} matching pages</span></div>
-            {researchLibraryResults.length ? researchLibraryResults.map((result, index) => <button type="button" className="research-global-result" key={`${result.document_id}-${result.page_number}-${index}`} onClick={() => openResearchDocument(result.document_id)}>
-              <b>{result.filename} · Page {result.page_number}</b><span>{result.excerpt}</span><small>{result.match_count_on_page} match(es) on this page · {result.evidence_location}</small>
-            </button>) : <p className="search-empty">No literal matches found. Try a shorter term or confirm that the PDF contains extractable text.</p>}
+            <div className="research-list-heading"><b>LIBRARY SEARCH RESULTS</b><span>{researchLibraryResults.length} ranked evidence blocks</span></div>
+            {researchLibraryResults.length ? researchLibraryResults.map((result, index) => <button type="button" className="research-global-result" key={`${result.document_id}-${result.evidence_location}-${index}`} onClick={() => result.source_type === "research_pdf" ? openResearchDocument(result.document_id) : setNotice(`Office evidence: ${result.filename} · ${result.evidence_location}. Review the excerpt and source location below.`)}>
+              <b>{result.filename} · {result.format.toUpperCase()} · {result.evidence_location}</b><span>{result.excerpt}</span><small>BM25 {result.score.toFixed(3)} · {result.matched_terms.join(", ")}{result.section ? ` · ${result.section}` : ""}</small>
+            </button>) : <p className="search-empty">No lexical matches found. Try other terms or check that the source contains extractable text.</p>}
           </div>}
           <div className="research-library-list">
             <div className="research-list-heading"><b>LOCAL DOCUMENTS</b><span>{researchDocuments.length} indexed</span></div>
