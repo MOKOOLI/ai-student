@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
+import re
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -173,46 +175,114 @@ def list_documents() -> dict[str, Any]:
     return {"documents": documents, "count": len(documents), "cloud_processing": False}
 
 
+def _search_tokens(value: str) -> list[str]:
+    """Tokenize Unicode words consistently for local lexical retrieval."""
+    return re.findall(r"[^\\W_]+", value.casefold(), flags=re.UNICODE)
+
+
 @router.get("/search")
-def search_documents(q: str = Query(..., min_length=2, max_length=120), max_results: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+def search_documents(
+    q: str = Query(..., min_length=2, max_length=120),
+    max_results: int = Query(20, ge=1, le=100),
+) -> dict[str, Any]:
     query = q.strip()
-    if len(query) < 2:
-        raise HTTPException(status_code=422, detail="Search query must contain at least two non-space characters.")
-    results = []
+    query_terms = list(dict.fromkeys(_search_tokens(query)))
+    if not query_terms:
+        raise HTTPException(status_code=422, detail="Search query must contain at least one searchable word.")
+
+    corpus: list[dict[str, Any]] = []
     if DOCUMENTS_DIR.is_dir():
         for path in DOCUMENTS_DIR.glob("*.json"):
-            if len(results) >= max_results:
-                break
             try:
                 stored = json.loads(path.read_text(encoding="utf-8"))
                 metadata = stored.get("metadata", {})
-                for block in stored.get("blocks", []):
-                    text = str(block.get("text", ""))
-                    position = text.casefold().find(query.casefold())
-                    if position < 0:
+                blocks = stored.get("blocks", [])
+                if not isinstance(metadata, dict) or not isinstance(blocks, list):
+                    continue
+                for block in blocks:
+                    if not isinstance(block, dict):
                         continue
-                    left, right = max(0, position - 180), min(len(text), position + len(query) + 260)
-                    results.append({
-                        "document_id": metadata.get("document_id", path.stem),
-                        "filename": metadata.get("filename", path.name),
-                        "format": metadata.get("format"),
-                        "source_type": block.get("source_type"),
-                        "source_index": block.get("source_index"),
-                        "row_index": block.get("row_index"),
-                        "excerpt": ("…" if left else "") + text[left:right] + ("…" if right < len(text) else ""),
-                        "match_type": "case_insensitive_substring",
+                    text = str(block.get("text", "")).strip()
+                    tokens = _search_tokens(text)
+                    if not tokens:
+                        continue
+                    corpus.append({
+                        "metadata": metadata,
+                        "block": block,
+                        "text": text,
+                        "tokens": tokens,
+                        "term_frequencies": {term: tokens.count(term) for term in set(tokens)},
                     })
-                    if len(results) >= max_results:
-                        break
-            except (OSError, json.JSONDecodeError, AttributeError):
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError):
                 continue
+
+    if not corpus:
+        return {
+            "query": query,
+            "results": [],
+            "count": 0,
+            "method": "local_bm25_lexical_search",
+            "cloud_processing": False,
+            "limitations": ["Search is lexical rather than semantic.", "Only extracted text is searchable; embedded images and speaker notes are excluded."],
+        }
+
+    document_count = len(corpus)
+    average_length = sum(len(item["tokens"]) for item in corpus) / document_count or 1.0
+    document_frequency = {
+        term: sum(1 for item in corpus if item["term_frequencies"].get(term, 0) > 0)
+        for term in query_terms
+    }
+    inverse_document_frequency = {
+        term: math.log(1.0 + (document_count - frequency + 0.5) / (frequency + 0.5))
+        for term, frequency in document_frequency.items()
+    }
+
+    ranked: list[tuple[float, dict[str, Any], list[str]]] = []
+    k1, b = 1.5, 0.75
+    for item in corpus:
+        length = len(item["tokens"])
+        score = 0.0
+        matched_terms = []
+        for term in query_terms:
+            frequency = item["term_frequencies"].get(term, 0)
+            if not frequency:
+                continue
+            matched_terms.append(term)
+            denominator = frequency + k1 * (1.0 - b + b * length / average_length)
+            score += inverse_document_frequency[term] * (frequency * (k1 + 1.0)) / denominator
+        if score <= 0:
+            continue
+        ranked.append((score, item, matched_terms))
+
+    ranked.sort(key=lambda entry: (-entry[0], str(entry[1]["metadata"].get("filename", "")).casefold(), int(entry[1]["block"].get("source_index", 0) or 0)))
+    results = []
+    for score, item, matched_terms in ranked[:max_results]:
+        text = item["text"]
+        positions = [text.casefold().find(term) for term in matched_terms]
+        positions = [position for position in positions if position >= 0]
+        position = min(positions) if positions else 0
+        left, right = max(0, position - 180), min(len(text), position + 260)
+        metadata, block = item["metadata"], item["block"]
+        results.append({
+            "document_id": metadata.get("document_id"),
+            "filename": metadata.get("filename", "document"),
+            "format": metadata.get("format"),
+            "source_type": block.get("source_type"),
+            "source_index": block.get("source_index"),
+            "row_index": block.get("row_index"),
+            "shape_index": block.get("shape_index"),
+            "excerpt": ("…" if left else "") + text[left:right] + ("…" if right < len(text) else ""),
+            "match_type": "bm25_lexical",
+            "matched_terms": matched_terms,
+            "score": round(score, 6),
+        })
     return {
         "query": query,
         "results": results,
         "count": len(results),
-        "method": "local_case_insensitive_substring_search",
+        "method": "local_bm25_lexical_search",
         "cloud_processing": False,
-        "limitations": ["Search is literal substring matching, not semantic retrieval.", "Only extracted text is searchable; embedded images and speaker notes are excluded."],
+        "limitations": ["Search is lexical rather than semantic; related concepts without shared terms may not match.", "Only extracted text is searchable; embedded images and speaker notes are excluded."],
     }
 
 
