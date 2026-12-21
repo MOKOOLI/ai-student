@@ -7,6 +7,7 @@ import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import shutil
 import subprocess
 import uuid
@@ -30,6 +31,9 @@ RESEARCH_DIR = DATA_ROOT / "research"
 MAX_RESEARCH_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
 MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
 MAX_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
+SEMANTIC_MODEL_NAME = os.getenv("AI_STUDENT_SEMANTIC_MODEL", "intfloat/multilingual-e5-small")
+SEMANTIC_SEARCH_ENABLED = os.getenv("AI_STUDENT_SEMANTIC_SEARCH", "false").strip().lower() in {"1", "true", "yes", "on"}
+_RESEARCH_VECTOR_CACHE: tuple[str, list[list[float]]] | None = None
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 app = FastAPI(
@@ -266,12 +270,54 @@ def read_research_document(document_id: str) -> dict[str, Any]:
     return {**_load_research_document(document_id), "cloud_processing": False}
 
 
+@lru_cache(maxsize=1)
+def _load_research_embedding_model() -> Any:
+    from fastembed import TextEmbedding
+    return TextEmbedding(model_name=SEMANTIC_MODEL_NAME)
+
+
+def _semantic_search_scores(query: str, corpus: list[dict[str, Any]]) -> tuple[list[float] | None, str | None]:
+    global _RESEARCH_VECTOR_CACHE
+    if not SEMANTIC_SEARCH_ENABLED:
+        return None, "disabled_by_configuration"
+    try:
+        model = _load_research_embedding_model()
+        digest = hashlib.sha256()
+        for item in corpus:
+            digest.update(str(item.get("document_id", "")).encode("utf-8"))
+            digest.update(b"zero")
+            digest.update(str(item.get("location", "")).encode("utf-8"))
+            digest.update(b"zero")
+            digest.update(str(item.get("text", "")).encode("utf-8"))
+        fingerprint = digest.hexdigest()
+        if _RESEARCH_VECTOR_CACHE is None or _RESEARCH_VECTOR_CACHE[0] != fingerprint:
+            vectors = [[float(value) for value in vector] for vector in model.embed([f"passage: {item['text']}" for item in corpus])]
+            if len(vectors) != len(corpus):
+                return None, "embedding_count_mismatch"
+            _RESEARCH_VECTOR_CACHE = (fingerprint, vectors)
+        query_vector = [float(value) for value in next(iter(model.query_embed(f"query: {query}")))]
+        scores = []
+        for vector in _RESEARCH_VECTOR_CACHE[1]:
+            if len(vector) != len(query_vector):
+                return None, "embedding_dimension_mismatch"
+            dot = sum(a * b for a, b in zip(query_vector, vector))
+            qnorm = math.sqrt(sum(value * value for value in query_vector))
+            vnorm = math.sqrt(sum(value * value for value in vector))
+            scores.append(dot / (qnorm * vnorm) if qnorm and vnorm else 0.0)
+        return scores, None
+    except ImportError:
+        return None, "optional_fastembed_dependency_missing"
+    except Exception as exc:
+        return None, f"local_embedding_unavailable:{type(exc).__name__}"
+
+
 @app.get("/api/v1/research/search")
 def search_research_documents(
     q: str = Query(..., min_length=2, max_length=120),
     max_results: int = Query(20, ge=1, le=100),
+    mode: str = Query("bm25", pattern="^(bm25|hybrid)$"),
 ) -> dict[str, Any]:
-    """Rank extracted PDF pages and Office blocks with local BM25; no embeddings or cloud calls."""
+    """Search extracted PDF and Office text with BM25 and optional local semantic reranking."""
     query = q.strip()
     query_terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query.casefold(), flags=re.UNICODE)))
     if not query_terms:
@@ -429,8 +475,30 @@ def search_research_documents(
         str(entry[1]["filename"]).casefold(),
         str(entry[1]["location"]),
     ))
+    semantic_scores: list[float] | None = None
+    semantic_fallback_reason: str | None = None
+    retrieval_mode = "bm25"
+    hybrid_ranked = []
+    if mode == "hybrid":
+        semantic_scores, semantic_fallback_reason = _semantic_search_scores(query, corpus)
+        if semantic_scores is not None:
+            retrieval_mode = "hybrid_bm25_semantic_rrf"
+            bm25_rank = {id(item): rank for rank, (_, item, _) in enumerate(ranked, start=1)}
+            semantic_order = sorted(range(len(corpus)), key=lambda i: -semantic_scores[i])
+            semantic_rank = {index: rank for rank, index in enumerate(semantic_order, start=1)}
+            bm25_values = {id(item): score for score, item, _ in ranked}
+            matched_values = {id(item): terms for _, item, terms in ranked}
+            for index, item in enumerate(corpus):
+                lexical_rank = bm25_rank.get(id(item), len(corpus) + index + 1)
+                fused = 1.0 / (60 + lexical_rank) + 1.0 / (60 + semantic_rank[index])
+                hybrid_ranked.append((fused, item, matched_values.get(id(item), []), semantic_scores[index], bm25_values.get(id(item), 0.0)))
+            hybrid_ranked.sort(key=lambda entry: -entry[0])
+    if retrieval_mode == "hybrid_bm25_semantic_rrf":
+        selected = hybrid_ranked[:max_results]
+    else:
+        selected = [(score, item, terms, None, score) for score, item, terms in ranked[:max_results]]
     results = []
-    for score, item, matched_terms in ranked[:max_results]:
+    for score, item, matched_terms, semantic_score, bm25_score in selected:
         content = item["text"]
         positions = [content.casefold().find(term) for term in matched_terms]
         positions = [position for position in positions if position >= 0]
@@ -452,7 +520,9 @@ def search_research_documents(
             "match_count_on_page": len(matched_terms),
             "matched_terms": matched_terms,
             "score": round(score, 6),
-            "match_type": "bm25_lexical",
+            "bm25_score": round(bm25_score, 6),
+            "semantic_score": round(semantic_score, 6) if semantic_score is not None else None,
+            "match_type": "hybrid_semantic" if semantic_score is not None else "bm25_lexical",
         })
     return {
         "query": query,
@@ -460,6 +530,10 @@ def search_research_documents(
         "count": len(results),
         "corpus_units": corpus_size,
         "method": "local_bm25_hybrid_library_search",
+        "retrieval_mode": retrieval_mode,
+        "semantic_enabled": semantic_scores is not None,
+        "semantic_model": SEMANTIC_MODEL_NAME if semantic_scores is not None else None,
+        "semantic_fallback_reason": semantic_fallback_reason,
         "cloud_processing": False,
         "limitations": [
             "BM25 is lexical retrieval, not semantic or embedding-based retrieval; related concepts without shared terms may not match.",
