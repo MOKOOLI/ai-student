@@ -31,7 +31,8 @@
 
 Python FastAPI service in `services/ai-engine`:
 - Local video ingestion and FFmpeg audio extraction
-- Local research PDF ingestion with page-numbered text extraction, SHA-256 integrity metadata, explicit scanned-page detection, heuristic paper-section detection and cross-document literal search (no cloud OCR)\n- Local DOCX/PPTX ingestion with paragraph, table-row, slide and shape provenance; bounded extraction, SHA-256 integrity metadata and literal cross-document search
+- Local research PDF ingestion with page-numbered text extraction, SHA-256 integrity metadata, explicit scanned-page detection, heuristic paper-section detection and cross-document literal search (no cloud OCR)
+- Local DOCX/PPTX ingestion with paragraph, table-row, slide and shape provenance; bounded extraction, SHA-256 integrity metadata and literal cross-document search
 - Optional local Whisper transcription
 - Key-frame extraction
 - Optional Tesseract OCR
@@ -54,13 +55,23 @@ Next.js App Router frontend:
 - Adaptive 7-day study plan using actual review and quiz history
 - Multi-turn Personal Tutor chat with timestamped supporting excerpts and locally persisted session history
 - Interactive lecture Knowledge Graph with clickable concept evidence and explicit non-causal relationship semantics
-- Local Research Assistant foundation: upload/list/read PDF documents via `/api/v1/research/documents`, with page-level provenance and explicit extraction limitations\n- Local DOCX/PPTX library API: upload/list/read/search Office documents via `/api/v1/documents`, retaining paragraph, table-row, slide and shape references
+- Local Research Assistant foundation: upload/list/read PDF documents via `/api/v1/research/documents`, with page-level provenance and explicit extraction limitations
+- Local DOCX/PPTX library API: upload/list/read/search Office documents via `/api/v1/documents`, retaining paragraph, table-row, slide and shape references
 - Research evidence matrix: keyword-triggered sentence evidence grouped into study-design, population, intervention, comparator, outcomes, results and limitations fields, with section/page provenance and visible heuristic caveats
 - Cross-paper evidence matrix: align independently extracted evidence snippets by study field across 2–10 PDFs, retaining each document and page reference without pooling effects or synthesizing conclusions
 - Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
 
-## Local Office document API\n\n- `POST /api/v1/documents` — upload a DOCX or PPTX for local text extraction.\n- `GET /api/v1/documents` — list indexed Office documents and metadata.\n- `GET /api/v1/documents/{document_id}` — retrieve extracted blocks with paragraph/table or slide/shape provenance.\n- `GET /api/v1/documents/search?q=term&max_results=20` — literal case-insensitive search with source-location metadata.\n- Default upload limit: 30 MB; expanded Office archive limit: 100 MB; extracted text limit: 2,000,000 characters. Configure with `AI_STUDENT_MAX_DOCUMENT_MB`.\n- Embedded images, diagrams, speaker notes and media are not extracted; search is literal, not semantic.\n\n## Research PDF API
+## Local Office document API
+
+- `POST /api/v1/documents` — upload a DOCX or PPTX for local text extraction.
+- `GET /api/v1/documents` — list indexed Office documents and metadata.
+- `GET /api/v1/documents/{document_id}` — retrieve extracted blocks with paragraph/table or slide/shape provenance.
+- `GET /api/v1/documents/search?q=term&max_results=20` — literal case-insensitive search with source-location metadata.
+- Default upload limit: 30 MB; expanded Office archive limit: 100 MB; extracted text limit: 2,000,000 characters. Configure with `AI_STUDENT_MAX_DOCUMENT_MB`.
+- Embedded images, diagrams, speaker notes and media are not extracted; search is literal, not semantic.
+
+## Research PDF API
 
 - `POST /api/v1/research/documents` — upload a PDF for local text extraction.
 - `GET /api/v1/research/documents` — list indexed PDFs and metadata.
