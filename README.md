@@ -83,7 +83,7 @@ Next.js App Router frontend:
 - `POST /api/v1/research/documents` — upload a PDF for local text extraction.
 - `GET /api/v1/research/documents` — list indexed PDFs and metadata.
 - `GET /api/v1/research/documents/{document_id}` — retrieve page-numbered text and heuristically detected paper sections.
-- `GET /api/v1/research/search?q=term&max_results=20` — local BM25-ranked retrieval across indexed PDF pages and DOCX/PPTX text blocks, with matched-term explanations, relevance scores, section and page/paragraph/table/slide/shape provenance. This is lexical retrieval, not semantic embedding search.
+- `GET /api/v1/research/search?q=term&max_results=20` — local BM25-ranked retrieval across indexed PDF pages and DOCX/PPTX text blocks, with optional multilingual-E5 semantic reranking and reciprocal-rank fusion, with matched-term explanations, relevance scores, section and page/paragraph/table/slide/shape provenance. 
 - `GET /api/v1/research/compare?document_ids=id1,id2` — align detected Abstract/Methods/Results/Discussion/Conclusion/Limitations sections across 2–10 indexed PDFs, preserving page references; no scientific synthesis or quality scoring.
 - `GET /api/v1/research/evidence-matrix/{document_id}` — group keyword-triggered sentence excerpts into study-design, population, intervention, comparator, outcomes, results and limitations fields, preserving section provenance and matching exact PDF pages when text permits (otherwise a section-range fallback); no inferred missing fields or validated annotations.
 - `GET /api/v1/research/evidence-compare?document_ids=id1,id2` — align extracted evidence snippets by field across 2–10 PDFs, preserving filename, section and page provenance; does not pool effects, rank studies or synthesize scientific conclusions.
@@ -133,3 +133,7 @@ The frontend uses `NEXT_PUBLIC_API_BASE_URL`, defaulting to `http://127.0.0.1:80
 - Any future paid integration requires explicit owner approval.
 
 See [Product specification](docs/PRODUCT_SPEC.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md) and [Privacy](docs/PRIVACY.md).
+
+## Optional local semantic retrieval
+
+The Research Library defaults to dependency-free BM25. To enable the opt-in hybrid mode, install `services/ai-engine/requirements-semantic.txt`, set `AI_STUDENT_SEMANTIC_SEARCH=true`, and request `/api/v1/research/search?mode=hybrid`. The first semantic request downloads the multilingual `intfloat/multilingual-e5-small` model; subsequent inference runs locally on CPU. If the optional package or model is unavailable, the endpoint falls back to BM25. Embeddings are cached in process memory for the current indexed corpus; no document text is sent to a hosted inference API.
