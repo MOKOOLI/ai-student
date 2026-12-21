@@ -1,4 +1,5 @@
 import io
+import json
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -118,3 +119,57 @@ def test_pptx_parser_joins_text_frame_paragraphs_with_real_newlines():
 
     blocks = document_ingestion._extract_pptx(output.getvalue())
     assert blocks[0]["text"] == "First concept\\nSecond concept"
+
+
+def test_document_search_ranks_relevant_blocks_with_bm25(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    documents = [
+        {
+            "metadata": {"document_id": "a" * 32, "filename": "focused.docx", "format": "docx"},
+            "blocks": [{
+                "source_type": "paragraph",
+                "source_index": 4,
+                "text": "CAR T therapy uses engineered T cells. CAR T therapy requires careful cell manufacturing.",
+            }],
+        },
+        {
+            "metadata": {"document_id": "b" * 32, "filename": "general.pptx", "format": "pptx"},
+            "blocks": [{
+                "source_type": "slide_text",
+                "source_index": 2,
+                "text": "This lecture briefly mentions therapy and then discusses unrelated laboratory topics.",
+            }],
+        },
+    ]
+    for item in documents:
+        (directory / f"{item['metadata']['document_id']}.json").write_text(
+            json.dumps(item, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    response = TestClient(main.app).get("/api/v1/documents/search?q=CAR%20T%20therapy&max_results=10")
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["method"] == "local_bm25_lexical_search"
+    assert body["count"] == 2
+    assert body["results"][0]["filename"] == "focused.docx"
+    assert body["results"][0]["match_type"] == "bm25_lexical"
+    assert body["results"][0]["matched_terms"] == ["car", "t", "therapy"]
+    assert body["results"][0]["score"] > body["results"][1]["score"]
+
+
+def test_document_search_returns_empty_for_nonmatching_query(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    stored = {
+        "metadata": {"document_id": "c" * 32, "filename": "notes.docx", "format": "docx"},
+        "blocks": [{"source_type": "paragraph", "source_index": 1, "text": "Stem cell expansion and cryopreservation."}],
+    }
+    (directory / f"{'c' * 32}.json").write_text(json.dumps(stored), encoding="utf-8")
+    response = TestClient(main.app).get("/api/v1/documents/search?q=quantum%20gravity")
+    assert response.status_code == 200
+    assert response.json()["results"] == []
