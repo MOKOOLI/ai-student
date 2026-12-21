@@ -962,6 +962,14 @@ def test_adaptive_study_plan_prioritizes_due_reviews_and_quiz_mistakes(client):
         {"quiz_id": "quiz-missed-1", "is_correct": False},
         {"quiz_id": "quiz-correct-1", "is_correct": True},
     ]), encoding="utf-8")
+    (job_dir / "exam_sessions.json").write_text(json.dumps([{
+        "session_id": "exam-session-1",
+        "questions": [{"question_id": "exam-q1"}, {"question_id": "exam-q2"}],
+        "attempts": [
+            {"question_id": "exam-q1", "is_correct": False},
+            {"question_id": "exam-q2", "is_correct": True},
+        ],
+    }]), encoding="utf-8")
 
     response = client.get(f"/api/v1/videos/{job_id}/study-plan?days=3&minutes_per_day=10")
     assert response.status_code == 200
@@ -969,9 +977,14 @@ def test_adaptive_study_plan_prioritizes_due_reviews_and_quiz_mistakes(client):
     assert body["cloud_processing"] is False
     assert body["progress"]["total_flashcards"] == len(cards)
     assert body["progress"]["missed_quiz_questions"] == 1
+    assert body["progress"]["missed_ai_exam_questions"] == 1
     assert body["scheduled"]["due_flashcards"] == 1
     assert body["scheduled"]["quiz_retries"] == 1
+    assert body["scheduled"]["ai_exam_retries"] == 1
     assert body["scheduled"]["new_flashcards"] >= 1
+    assert body["unscheduled"]["ai_exam_retries"] == 0
+    exam_retry_tasks = [task for day in body["days"] for task in day["tasks"] if task["kind"] == "retry_exam_mistakes"]
+    assert exam_retry_tasks[0]["source_ids"] == ["exam-session-1:exam-q1"]
     assert len(body["days"]) == 3
     assert all(day["estimated_minutes"] <= 10 for day in body["days"])
     first_kinds = [task["kind"] for task in body["days"][0]["tasks"]]
