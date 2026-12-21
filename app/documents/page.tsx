@@ -38,7 +38,8 @@ type StoredDocument = { metadata: DocumentMeta; blocks: DocumentBlock[] };
 export default function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentMeta[]>([]);
   const [selected, setSelected] = useState<StoredDocument | null>(null);
-  const [results, setResults] = useState<SearchResult[]>([]);\n  const [hasSearched, setHasSearched] = useState(false);
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [query, setQuery] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
