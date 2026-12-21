@@ -39,16 +39,16 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 
 ## Milestone 5 — Research and documents
 - [x] PDF ingestion with page-level text provenance, integrity metadata, section detection and scanned-page reporting (OCR not included)
-- [x] Local DOCX/PPTX ingestion with paragraph, table-row, slide and shape provenance plus bounded BM25-ranked lexical search (API tests authored; CI/on-device verification pending)
+- [x] Local DOCX/PPTX ingestion with paragraph, table-row, slide and shape provenance plus bounded BM25-ranked lexical search (CI API tests pass; on-device verification pending)
 - [x] Research PDF foundation: local upload, listing, page reader, BM25-ranked cross-source search across PDF/DOCX/PPTX and section alignment
 - [x] Per-paper evidence matrix with transparent keyword extraction and exact-page matching where possible
 - [x] Cross-paper evidence alignment across 2–10 PDFs, retaining document/section/page provenance and explicitly avoiding pooled conclusions (new API/UI tests submitted to CI)
 - [ ] Research Assistant with semantic retrieval and scientifically validated extraction
-- [x] Unified local BM25 retrieval across PDF pages and Office blocks with ranked scores, matched terms and page/paragraph/table/slide/shape provenance (API tests and Research Library UI added; CI verification pending)\n- [x] First offline BM25-ranked lexical retrieval for Office documents with matched-term explanations and source provenance (CI verification pending)
+- [x] Unified local BM25 retrieval across PDF pages and Office blocks with ranked scores, matched terms and page/paragraph/table/slide/shape provenance (96 API tests pass; web typecheck/build pass; on-device verification pending)\n- [x] First offline BM25-ranked lexical retrieval for Office documents with matched-term explanations and source provenance (CI verification pending)
 - [ ] DOI/metadata enrichment and citation tracking for external research sources
 - [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
 - [x] Learner-wide local Knowledge Graph merging normalized concepts across lectures with per-document evidence provenance (API tests authored; UI integration and on-device verification pending)
-- [x] Cross-source Research Knowledge Graph merges exact-label lecture, PDF and Office terms with timestamp, page/section, paragraph/table-row and slide/shape provenance (API tests and library UI added; CI/on-device verification pending)
+- [x] Cross-source Research Knowledge Graph merges exact-label lecture, PDF and Office terms with timestamp, page/section, paragraph/table-row and slide/shape provenance (CI API tests and web build pass; on-device verification pending)
 
 ## Milestone 6 — Complete learning suite
 - [ ] Problem Solver
