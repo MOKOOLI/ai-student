@@ -1774,7 +1774,7 @@ def build_research_knowledge_graph(
                 if not content or relation is None:
                     continue
                 tokens = [
-                    token.casefold() for token in re.findall(r"[^\\W_]+", content, flags=re.UNICODE)
+                    token.casefold() for token in re.findall(r"[^\W_]+", content, flags=re.UNICODE)
                     if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
                 ]
                 frequencies: dict[str, int] = {}
