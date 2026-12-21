@@ -1316,6 +1316,7 @@ class QuizAttemptRequest(BaseModel):
 class TutorRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     session_id: str | None = Field(default=None, min_length=32, max_length=32)
+    include_research: bool = False
 
 
 def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
@@ -2105,10 +2106,51 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Stored lecture evidence is invalid.") from exc
 
+    lecture_evidence_count = len(evidence)
+    research_document_count = 0
+    if payload.include_research and RESEARCH_DIR.is_dir():
+        for path in RESEARCH_DIR.glob("*/document.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                metadata = stored.get("metadata", {})
+                document_id = str(metadata.get("document_id", path.parent.name))
+                if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                    continue
+                research_document_count += 1
+                sections = stored.get("sections", []) if isinstance(stored.get("sections", []), list) else []
+                for page in stored.get("pages", []) if isinstance(stored.get("pages", []), list) else []:
+                    content = str(page.get("text", "")).strip()
+                    matched = sorted({token for token in tokens if token in content.casefold()})
+                    if not matched:
+                        continue
+                    page_number = int(page.get("page_number", 1) or 1)
+                    section_name = next(
+                        (str(section.get("heading")) for section in sections
+                         if isinstance(section, dict)
+                         and int(section.get("page_start", 1) or 1) <= page_number
+                         <= int(section.get("page_end", section.get("page_start", 1)) or 1)),
+                        None,
+                    )
+                    evidence.append({
+                        "evidence_id": f"R{sum(1 for item in evidence if item.get('source_type') == 'research_paper') + 1}",
+                        "source": "research paper",
+                        "source_type": "research_paper",
+                        "timestamp_seconds": 0.0,
+                        "document_id": document_id,
+                        "filename": str(metadata.get("filename", "research.pdf")),
+                        "page_number": page_number,
+                        "section": section_name,
+                        "text": content[:1800],
+                        "matched_terms": matched,
+                    })
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+                continue
+
     evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["timestamp_seconds"]))
-    evidence = evidence[:8]
+    evidence = evidence[:12]
     if not evidence:
-        raise HTTPException(status_code=409, detail="No matching evidence was found in the processed lecture. No answer was generated.")
+        scope = "lecture or selected research library" if payload.include_research else "processed lecture"
+        raise HTTPException(status_code=409, detail=f"No matching evidence was found in the {scope}. No answer was generated.")
 
     base_url, model = _local_ollama_config()
     sessions_path = job_dir / "tutor_sessions.json"
@@ -2125,7 +2167,12 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail="Saved tutor session is invalid.")
     history = session.get("messages", [])[-8:]
     evidence_text = "\n".join(
-        f"[{item['evidence_id']} | {item['timestamp_seconds']:.1f}s | {item['source']}] {item['text']}"
+        (
+            f"[{item['evidence_id']} | {item['source']} | {item.get('filename', '')} | "
+            f"page {item.get('page_number', '')} | section {item.get('section') or 'not detected'}] {item['text']}"
+            if item.get("source_type") == "research_paper"
+            else f"[{item['evidence_id']} | {item['timestamp_seconds']:.1f}s | {item['source']}] {item['text']}"
+        )
         for item in evidence
     )
     history_text = "\n".join(
@@ -2134,10 +2181,13 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
     )
     prompt = (
         "You are a careful personal tutor. Answer the learner's latest question using ONLY the "
-        "provided lecture evidence and short conversation history. Do not use outside knowledge. "
+        "provided evidence and short conversation history. Evidence may include lecture transcript, "
+        "slide OCR, and (only when explicitly enabled) extracted research-paper pages. Treat each "
+        "source as distinct and never imply that a paper excerpt came from the lecture. Do not use outside knowledge. "
         "If the evidence does not establish an answer, say exactly what is missing and ask a useful "
         "clarifying question. Explain clearly, define only terms supported by the evidence, and "
-        "distinguish transcript from slide OCR. Never invent timestamps, sources, experiments, or facts. "
+        "distinguish transcript from slide OCR and research-paper excerpts. Never invent timestamps, "
+        "page numbers, sources, experiments, or facts. "
         "Do not create citations; the application attaches evidence separately. Reply in the same language "
         "as the learner.\n\nCONVERSATION:\n" + history_text +
         "\n\nLECTURE EVIDENCE:\n" + evidence_text +
@@ -2180,7 +2230,13 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
         "model": model,
         "provider": "ollama",
         "cloud_processing": False,
-        "limitation": "Answers are generated locally from keyword-retrieved lecture excerpts. The model may misinterpret evidence; verify important claims against the cited source moments.",
+        "evidence_scope": {
+            "lecture_evidence_count": lecture_evidence_count,
+            "research_included": payload.include_research,
+            "research_documents_scanned": research_document_count,
+            "research_evidence_count": sum(1 for item in evidence if item.get("source_type") == "research_paper"),
+        },
+        "limitation": "Answers are generated locally from keyword-retrieved excerpts. Research-paper evidence is extracted text with page provenance, not validated scientific interpretation; verify claims against the original source.",
     }
 
 
