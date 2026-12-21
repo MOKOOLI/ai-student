@@ -1853,3 +1853,103 @@ def test_research_library_hybrid_mode_falls_back_to_bm25_when_local_model_unavai
     assert body["semantic_fallback_reason"] == "optional_fastembed_dependency_missing"
     assert body["results"][0]["filename"] == "cell-study.pdf"
     assert body["results"][0]["match_type"] == "bm25_lexical"
+
+
+def _exam_job(client):
+    job_id = "e" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({
+        "segments": [
+            {"start": 1.0, "text": "CAR T cells are engineered to recognize a target antigen."},
+            {"start": 8.0, "text": "The treatment can produce durable responses in selected patients."},
+        ]
+    }), encoding="utf-8")
+    return job_id
+
+
+def _fake_ollama(monkeypatch, response_text):
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"response": response_text}).encode("utf-8")
+
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setattr(main.urllib.request, "urlopen", lambda *args, **kwargs: FakeResponse())
+
+
+def test_ai_exam_generates_questions_without_exposing_answer_key(client, monkeypatch):
+    job_id = _exam_job(client)
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "What do CAR T cells recognize?",
+        "options": ["A target antigen", "A random tissue", "Glucose", "Oxygen"],
+        "correct_option_index": 0,
+        "explanation": "The transcript says they are engineered to recognize a target antigen.",
+        "evidence_ids": ["S1"],
+    }]}))
+    response = client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1, "difficulty": "easy"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["question_count"] == 1
+    assert body["cloud_processing"] is False
+    assert "correct_option_index" not in body["questions"][0]
+    assert "explanation" not in body["questions"][0]
+    assert body["questions"][0]["evidence_ids"] == ["S1"]
+
+
+def test_ai_exam_rejects_unknown_evidence_ids(client, monkeypatch):
+    job_id = _exam_job(client)
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "Question?",
+        "options": ["A", "B", "C", "D"],
+        "correct_option_index": 0,
+        "explanation": "Unsupported.",
+        "evidence_ids": ["NOT-A-SOURCE"],
+    }]}))
+    response = client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1})
+    assert response.status_code == 502
+
+
+def test_ai_exam_attempt_returns_answer_and_evidence_only_after_submission(client, monkeypatch):
+    job_id = _exam_job(client)
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "What do CAR T cells recognize?",
+        "options": ["A target antigen", "A random tissue", "Glucose", "Oxygen"],
+        "correct_option_index": 0,
+        "explanation": "They are engineered to recognize a target antigen.",
+        "evidence_ids": ["S1"],
+    }]}))
+    exam = client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1}).json()
+    question = exam["questions"][0]
+    result = client.post(f"/api/v1/videos/{job_id}/exam/attempts", json={
+        "session_id": exam["session_id"],
+        "question_id": question["question_id"],
+        "selected_option_index": 0,
+    })
+    assert result.status_code == 200
+    body = result.json()
+    assert body["is_correct"] is True
+    assert body["correct_answer"] == "A target antigen"
+    assert body["evidence"][0]["evidence_id"] == "S1"
+    assert body["cloud_processing"] is False
+    duplicate = client.post(f"/api/v1/videos/{job_id}/exam/attempts", json={
+        "session_id": exam["session_id"],
+        "question_id": question["question_id"],
+        "selected_option_index": 0,
+    })
+    assert duplicate.status_code == 409
+
+
+def test_ai_exam_requires_local_model_and_valid_difficulty(client, monkeypatch):
+    job_id = _exam_job(client)
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "none")
+    assert client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1}).status_code == 503
+    assert client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1, "difficulty": "expert"}).status_code == 422
+
