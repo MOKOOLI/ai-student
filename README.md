@@ -60,6 +60,7 @@ Next.js App Router frontend:
 - Research evidence matrix: keyword-triggered sentence evidence grouped into study-design, population, intervention, comparator, outcomes, results and limitations fields, with section/page provenance and visible heuristic caveats
 - Cross-paper evidence matrix: align independently extracted evidence snippets by study field across 2–10 PDFs, retaining each document and page reference without pooling effects or synthesizing conclusions
 - Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
+- Cross-source Research Knowledge Graph (`GET /api/v1/research-knowledge-graph`) combining lecture and PDF page-level terms with separate source provenance, exact-label matches, and source-unit-only co-mention edges
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
 
 ## Local Office document API
@@ -86,6 +87,7 @@ Next.js App Router frontend:
 - `GET /api/v1/research/compare?document_ids=id1,id2` — align detected Abstract/Methods/Results/Discussion/Conclusion/Limitations sections across 2–10 indexed PDFs, preserving page references; no scientific synthesis or quality scoring.
 - `GET /api/v1/research/evidence-matrix/{document_id}` — group keyword-triggered sentence excerpts into study-design, population, intervention, comparator, outcomes, results and limitations fields, preserving section provenance and matching exact PDF pages when text permits (otherwise a section-range fallback); no inferred missing fields or validated annotations.
 - `GET /api/v1/research/evidence-compare?document_ids=id1,id2` — align extracted evidence snippets by field across 2–10 PDFs, preserving filename, section and page provenance; does not pool effects, rank studies or synthesize scientific conclusions.
+- `GET /api/v1/research-knowledge-graph?max_jobs=20&max_documents=30&max_concepts=80` — merge exact-label terms across lecture segments and indexed PDF pages, preserving source type, lecture ID or filename/page/section provenance; heuristic term extraction only.
 - Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
 - Common standalone headings (Abstract, Introduction, Methods, Results, Discussion, Conclusion, Limitations and References) are detected heuristically. This can miss nonstandard layouts and is not a validated document parser.
 - Search is literal substring matching, not semantic retrieval. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
