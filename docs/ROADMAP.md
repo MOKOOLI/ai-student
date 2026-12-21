@@ -47,7 +47,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - [ ] DOI/metadata enrichment and citation tracking for external research sources
 - [x] First per-lecture extractive Knowledge Graph with timestamped concept evidence and co-mention links
 - [x] Learner-wide local Knowledge Graph merging normalized concepts across lectures with per-document evidence provenance (API tests authored; UI integration and on-device verification pending)
-- [x] Cross-source Research Knowledge Graph merges exact-label lecture and PDF terms with separate page/section and timestamp provenance (API tests authored; UI integration and on-device verification pending)
+- [x] Cross-source Research Knowledge Graph merges exact-label lecture and PDF terms with separate page/section and timestamp provenance (API tests and library UI added; CI/on-device verification pending)
 
 ## Milestone 6 — Complete learning suite
 - [ ] Problem Solver
@@ -68,7 +68,7 @@ The product vision includes all 12 modules. Delivery is incremental; a module is
 - The repository contains implementation code for the first video-learning workflow, but this is not proof that it has run successfully on the owner's Windows laptop.
 - Personal Tutor retrieval is keyword-based rather than semantic; local Ollama must be configured and tested on-device.
 - Knowledge Graph now aggregates exact-label concepts across local lectures and preserves per-lecture evidence. It aggregates only within-lecture co-mention edges; it does not infer synonyms, translations, semantic, causal, or hierarchical relationships.
-- The learner-wide graph and cross-source Research Knowledge Graph are API capabilities; the web UI still needs a library-level view and cross-source navigation. Exact-label matching does not establish scientific equivalence.
+- The learner-wide graph and cross-source Research Knowledge Graph have library-level views. Exact-label matches are heuristic and do not establish scientific equivalence; paper navigation opens the source document, while lecture timestamps remain provenance references.
 - Whisper, Tesseract OCR and Ollama require local dependencies/models; each must be verified separately.
 - The owner's machine has 16 GB RAM and an NVIDIA Quadro P620. The current Whisper endpoint explicitly uses CPU int8; do not assume GPU acceleration.
 - Do not install large models or additional runtimes until checking what is already installed and available disk space.
