@@ -65,3 +65,39 @@ def test_document_ingestion_rejects_unsupported_and_invalid_files(tmp_path, monk
     assert unsupported.status_code == 415
     assert invalid.status_code == 422
     assert client.get("/api/v1/documents").json()["count"] == 0
+
+
+def test_docx_parser_extracts_real_paragraphs_and_table_rows():
+    from docx import Document
+
+    document = Document()
+    document.add_heading("Cell Therapy Lecture", level=1)
+    document.add_paragraph("CAR T-cell manufacturing starts with leukapheresis.")
+    table = document.add_table(rows=1, cols=2)
+    table.rows[0].cells[0].text = "Viability"
+    table.rows[0].cells[1].text = "85%"
+    output = io.BytesIO()
+    document.save(output)
+
+    blocks = document_ingestion._extract_docx(output.getvalue())
+    assert any(block["source_type"] == "paragraph" and "leukapheresis" in block["text"] for block in blocks)
+    assert any(block["source_type"] == "table_row" and "Viability | 85%" == block["text"] for block in blocks)
+
+
+def test_pptx_parser_extracts_real_slide_text_and_table_rows():
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    textbox = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+    textbox.text = "Hematopoietic stem cell transplantation"
+    table_shape = slide.shapes.add_table(1, 2, Inches(1), Inches(2), Inches(5), Inches(1))
+    table_shape.table.cell(0, 0).text = "CD34+"
+    table_shape.table.cell(0, 1).text = "Cell dose"
+    output = io.BytesIO()
+    presentation.save(output)
+
+    blocks = document_ingestion._extract_pptx(output.getvalue())
+    assert any(block["source_type"] == "slide_text" and "Hematopoietic stem cell" in block["text"] for block in blocks)
+    assert any(block["source_type"] == "slide_table_row" and "CD34+ | Cell dose" == block["text"] for block in blocks)
