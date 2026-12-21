@@ -1028,6 +1028,60 @@ def test_personal_tutor_requires_local_model_and_matching_evidence(client, monke
 
 
 
+
+def test_personal_tutor_can_opt_in_to_research_papers_with_page_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    job_id = "5" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
+        {"start": 12, "text": "The lecture briefly introduces mitochondria."},
+    ]}), encoding="utf-8")
+
+    research_root = tmp_path / "research"
+    document_id = "a" * 32
+    document_dir = research_root / document_id
+    document_dir.mkdir(parents=True)
+    (document_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "mitochondria-review.pdf"},
+        "pages": [{"page_number": 7, "text": "Oxidative phosphorylation occurs in mitochondria and supports ATP synthesis."}],
+        "sections": [{"heading": "Results", "page_start": 7, "page_end": 7}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    monkeypatch.setattr(main.urllib.request, "urlopen", lambda *args, **kwargs:
+        type("Response", (), {
+            "__enter__": lambda self: self,
+            "__exit__": lambda self, *a: None,
+            "read": lambda self: b'{"response":"The indexed paper describes oxidative phosphorylation in mitochondria."}',
+        })())
+
+    default_response = client.post(
+        f"/api/v1/videos/{job_id}/tutor",
+        json={"question": "Explain oxidative phosphorylation"},
+    )
+    assert default_response.status_code == 409
+
+    response = client.post(
+        f"/api/v1/videos/{job_id}/tutor",
+        json={"question": "Explain oxidative phosphorylation", "include_research": True},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    paper_evidence = [item for item in body["evidence"] if item.get("source_type") == "research_paper"]
+    assert len(paper_evidence) == 1
+    assert paper_evidence[0]["evidence_id"] == "R1"
+    assert paper_evidence[0]["filename"] == "mitochondria-review.pdf"
+    assert paper_evidence[0]["page_number"] == 7
+    assert paper_evidence[0]["section"] == "Results"
+    assert body["evidence_scope"]["research_included"] is True
+    assert body["evidence_scope"]["research_documents_scanned"] == 1
+    assert body["cloud_processing"] is False
+
+
 def test_lecture_knowledge_graph_has_provenance_and_limited_edge_semantics(client):
     import json
 
