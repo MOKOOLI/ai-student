@@ -329,7 +329,7 @@ def research_evidence_matrix(document_id: str) -> dict[str, Any]:
     metadata = stored.get("metadata", {})
     limitations = [
         "These are keyword-triggered excerpts, not validated study annotations.",
-        "Absent fields indicate that no matching text was detected; they do not prove the information is absent from the paper.",
+        "Absent fields indicate that no matching text was detected; an absent field is not proof that the information is absent from the paper.",
         "Page numbers use exact normalized text matching when possible; otherwise section page ranges are used.",
     ]
     return {
@@ -1457,6 +1457,243 @@ def build_lecture_knowledge_graph(
             "Concept labels are extracted mechanically from lecture text and may include noisy OCR or speech-recognition terms.",
             "A co-mentioned edge means only that both terms appeared in the same source segment; it does not establish a causal, hierarchical, or semantic relationship.",
             "This first graph covers one lecture only and does not yet merge concepts across documents or learner sessions.",
+        ],
+    }
+
+
+
+
+@app.get("/api/v1/knowledge-graph")
+def build_learner_knowledge_graph(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Merge per-lecture extracted concepts while preserving lecture provenance."""
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    nodes_by_label: dict[str, dict[str, Any]] = {}
+    edges_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+    processed_job_ids: list[str] = []
+    for folder in candidates[:max_jobs]:
+        job_id = folder.name
+        try:
+            graph = build_lecture_knowledge_graph(job_id, max_concepts=max_concepts)
+        except HTTPException as exc:
+            if exc.status_code in {404, 409}:
+                continue
+            raise
+        processed_job_ids.append(job_id)
+        local_labels: dict[str, str] = {}
+        for node in graph.get("nodes", []):
+            label = str(node.get("label", "")).strip()
+            key = label.casefold()
+            if not key:
+                continue
+            local_labels[str(node.get("id"))] = key
+            merged = nodes_by_label.setdefault(key, {
+                "id": "learner-concept-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:14],
+                "label": label,
+                "mentions": 0,
+                "job_ids": set(),
+                "sources": set(),
+                "evidence": [],
+            })
+            merged["mentions"] += int(node.get("mentions", 0) or 0)
+            merged["job_ids"].add(job_id)
+            merged["sources"].update(node.get("sources", []))
+            for evidence in node.get("evidence", []):
+                if len(merged["evidence"]) < 12:
+                    merged["evidence"].append({"job_id": job_id, **evidence})
+        for edge in graph.get("edges", []):
+            left = local_labels.get(str(edge.get("source")))
+            right = local_labels.get(str(edge.get("target")))
+            if not left or not right or left == right:
+                continue
+            pair = tuple(sorted((left, right)))
+            merged_edge = edges_by_pair.setdefault(pair, {
+                "id": "learner-edge-" + hashlib.sha1("|".join(pair).encode("utf-8")).hexdigest()[:14],
+                "source": nodes_by_label[left]["id"],
+                "target": nodes_by_label[right]["id"],
+                "relation": "co-mentioned-within-lecture",
+                "weight": 0,
+                "evidence": [],
+            })
+            merged_edge["weight"] += int(edge.get("weight", 0) or 0)
+            for evidence in edge.get("evidence", []):
+                if len(merged_edge["evidence"]) < 12:
+                    merged_edge["evidence"].append({"job_id": job_id, **evidence})
+
+    ranked_nodes = sorted(
+        nodes_by_label.values(),
+        key=lambda item: (-len(item["job_ids"]), -item["mentions"], item["label"].casefold()),
+    )[:max_concepts]
+    included_ids = {item["id"] for item in ranked_nodes}
+    ranked_edges = [
+        edge for edge in edges_by_pair.values()
+        if edge["source"] in included_ids and edge["target"] in included_ids
+    ]
+    ranked_edges.sort(key=lambda item: (-item["weight"], item["id"]))
+    nodes = [{
+        **{key: value for key, value in item.items() if key not in {"job_ids", "sources"}},
+        "job_ids": sorted(item["job_ids"]),
+        "sources": sorted(item["sources"]),
+        "lecture_count": len(item["job_ids"]),
+    } for item in ranked_nodes]
+    return {
+        "scope": "learner_local_library",
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(candidates),
+        "processed_job_ids": processed_job_ids,
+        "nodes": nodes,
+        "edges": ranked_edges[:300],
+        "concept_count": len(nodes),
+        "relationship_count": min(len(ranked_edges), 300),
+        "method": "merged_extractive_term_cooccurrence",
+        "cloud_processing": False,
+        "limitations": [
+            "Concepts are merged by case-insensitive exact label only; synonyms and translations are not inferred.",
+            "Edges represent co-mentions within one lecture only and are not evidence of causality, hierarchy, or semantic equivalence.",
+            "Extracted concepts may contain speech-recognition or OCR errors; verify them against source material.",
+        ],
+    }
+
+
+@app.get("/api/v1/learning-analytics")
+def get_learner_learning_analytics(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Aggregate observed review and quiz activity without inferring mastery."""
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    now = datetime.now(timezone.utc)
+    concepts: dict[str, dict[str, Any]] = {}
+    processed_job_ids: list[str] = []
+    review_events = due_flashcards = quiz_attempt_count = incorrect_attempt_count = 0
+    for folder in candidates[:max_jobs]:
+        job_id = folder.name
+        cards = generate_extractive_flashcards(job_id, limit=100).get("cards", [])
+        if not cards:
+            continue
+        processed_job_ids.append(job_id)
+        card_by_id = {str(card["card_id"]): card for card in cards}
+        review_path = folder / "flashcard_reviews.json"
+        attempts_path = folder / "quiz_attempts.json"
+        try:
+            reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
+            attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
+            if not isinstance(reviews, dict) or not isinstance(attempts, list):
+                raise ValueError("Saved learning progress has an invalid shape.")
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="Saved learning analytics data is invalid.") from exc
+
+        for card in cards:
+            label = str(card.get("answer", "")).strip()
+            key = label.casefold()
+            if not key:
+                continue
+            concept = concepts.setdefault(key, {
+                "label": label,
+                "job_ids": set(),
+                "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0},
+                "quiz_attempts": 0,
+                "incorrect_quiz_attempts": 0,
+                "due_reviews": 0,
+            })
+            concept["job_ids"].add(job_id)
+
+        for card_id, state in reviews.items():
+            if not isinstance(state, dict):
+                continue
+            card = card_by_id.get(str(card_id))
+            if not card:
+                continue
+            review_events += 1
+            label = str(card.get("answer", "")).strip()
+            concept = concepts.get(label.casefold())
+            if concept is None:
+                continue
+            rating_names = {0: "again", 1: "hard", 2: "good", 3: "easy"}
+            rating = state.get("last_rating")
+            if rating in rating_names:
+                concept["ratings"][rating_names[rating]] += 1
+            due_at_value = state.get("due_at")
+            if due_at_value:
+                try:
+                    due_at = datetime.fromisoformat(str(due_at_value).replace("Z", "+00:00"))
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=500, detail="A saved flashcard due date is invalid.") from exc
+                if due_at <= now:
+                    due_flashcards += 1
+                    concept["due_reviews"] += 1
+
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                continue
+            quiz_attempt_count += 1
+            card = card_by_id.get(str(attempt.get("card_id", "")))
+            if not card:
+                continue
+            concept = concepts.get(str(card.get("answer", "")).strip().casefold())
+            if concept is None:
+                continue
+            concept["quiz_attempts"] += 1
+            if attempt.get("is_correct") is False:
+                incorrect_attempt_count += 1
+                concept["incorrect_quiz_attempts"] += 1
+
+    ranked = sorted(
+        concepts.values(),
+        key=lambda item: (-len(item["job_ids"]), -item["incorrect_quiz_attempts"], item["label"].casefold()),
+    )[:max_concepts]
+    output_concepts = []
+    for item in ranked:
+        if item["incorrect_quiz_attempts"] >= 2:
+            signal = "repeated_quiz_errors"
+        elif item["due_reviews"]:
+            signal = "due_for_review"
+        else:
+            signal = "activity_observed"
+        output_concepts.append({
+            "label": item["label"],
+            "lecture_count": len(item["job_ids"]),
+            "job_ids": sorted(item["job_ids"]),
+            "ratings": item["ratings"],
+            "quiz_attempts": item["quiz_attempts"],
+            "incorrect_quiz_attempts": item["incorrect_quiz_attempts"],
+            "signal": signal,
+        })
+    return {
+        "scope": "learner_local_library",
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(candidates),
+        "summary": {
+            "review_events": review_events,
+            "due_flashcards": due_flashcards,
+            "quiz_attempts": quiz_attempt_count,
+            "incorrect_quiz_attempts": incorrect_attempt_count,
+        },
+        "concepts": output_concepts,
+        "cloud_processing": False,
+        "limitations": [
+            "These metrics describe observed study activity, not validated knowledge or retention.",
+            "No mastery percentage or predicted learning outcome is calculated.",
         ],
     }
 
