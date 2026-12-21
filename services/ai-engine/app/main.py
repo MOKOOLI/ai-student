@@ -1533,71 +1533,6 @@ def build_learner_knowledge_graph(
                 if len(merged_edge["evidence"]) < 12:
                     merged_edge["evidence"].append({"job_id": job_id, **evidence})
 
-    office_paths = sorted(
-        DOCUMENTS_DIR.glob("*.json"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    ) if DOCUMENTS_DIR.is_dir() else []
-    processed_office_documents: list[str] = []
-    office_relation_by_block = {
-        "paragraph": "co-mentioned-in-office-paragraph",
-        "table_row": "co-mentioned-in-office-table-row",
-        "slide_text": "co-mentioned-in-office-slide-shape",
-        "slide_table_row": "co-mentioned-in-office-slide-table-row",
-    }
-    for path in office_paths[:max_documents]:
-        try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
-            metadata = stored.get("metadata", {})
-            blocks = stored.get("blocks", [])
-            if not isinstance(metadata, dict) or not isinstance(blocks, list):
-                continue
-            document_id = str(metadata.get("document_id", path.stem))
-            if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
-                continue
-            filename = str(metadata.get("filename", path.stem))
-            document_format = str(metadata.get("format", Path(filename).suffix.lstrip(".").lower()))
-            processed_office_documents.append(document_id)
-            for block in blocks:
-                if not isinstance(block, dict):
-                    continue
-                content = str(block.get("text", "")).strip()
-                source_type = str(block.get("source_type", ""))
-                relation = office_relation_by_block.get(source_type)
-                if not content or relation is None:
-                    continue
-                tokens = [
-                    token.casefold() for token in re.findall(r"[^\\W_]+", content, flags=re.UNICODE)
-                    if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
-                ]
-                frequencies: dict[str, int] = {}
-                for token in tokens:
-                    frequencies[token] = frequencies.get(token, 0) + 1
-                selected_terms = sorted(frequencies, key=lambda term: (-frequencies[term], term))[:12]
-                block_keys = []
-                evidence = {
-                    "document_id": document_id,
-                    "filename": filename,
-                    "format": document_format,
-                    "office_source_type": source_type,
-                    "source_index": block.get("source_index"),
-                    "row_index": block.get("row_index"),
-                    "shape_index": block.get("shape_index"),
-                    "heading_level": block.get("heading_level"),
-                    "source": "Office document",
-                    "text": content[:700],
-                }
-                for term in selected_terms:
-                    key = add_node(term, "office_document", evidence, document_id)
-                    if key:
-                        block_keys.append(key)
-                unique_keys = sorted(set(block_keys))
-                for left_index, left in enumerate(unique_keys):
-                    for right in unique_keys[left_index + 1:]:
-                        add_edge(left, right, relation, evidence)
-        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
-            continue
-
     ranked_nodes = sorted(
         nodes_by_label.values(),
         key=lambda item: (-len(item["job_ids"]), -item["mentions"], item["label"].casefold()),
@@ -1802,6 +1737,71 @@ def build_research_knowledge_graph(
                 for left_index, left in enumerate(sorted(set(page_keys))):
                     for right in sorted(set(page_keys))[left_index + 1:]:
                         add_edge(left, right, "co-mentioned-on-research-page", page_evidence)
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            continue
+
+    office_paths = sorted(
+        DOCUMENTS_DIR.glob("*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    ) if DOCUMENTS_DIR.is_dir() else []
+    processed_office_documents: list[str] = []
+    office_relation_by_block = {
+        "paragraph": "co-mentioned-in-office-paragraph",
+        "table_row": "co-mentioned-in-office-table-row",
+        "slide_text": "co-mentioned-in-office-slide-shape",
+        "slide_table_row": "co-mentioned-in-office-slide-table-row",
+    }
+    for path in office_paths[:max_documents]:
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            blocks = stored.get("blocks", [])
+            if not isinstance(metadata, dict) or not isinstance(blocks, list):
+                continue
+            document_id = str(metadata.get("document_id", path.stem))
+            if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                continue
+            filename = str(metadata.get("filename", path.stem))
+            document_format = str(metadata.get("format", Path(filename).suffix.lstrip(".").lower()))
+            processed_office_documents.append(document_id)
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                content = str(block.get("text", "")).strip()
+                source_type = str(block.get("source_type", ""))
+                relation = office_relation_by_block.get(source_type)
+                if not content or relation is None:
+                    continue
+                tokens = [
+                    token.casefold() for token in re.findall(r"[^\\W_]+", content, flags=re.UNICODE)
+                    if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
+                ]
+                frequencies: dict[str, int] = {}
+                for token in tokens:
+                    frequencies[token] = frequencies.get(token, 0) + 1
+                selected_terms = sorted(frequencies, key=lambda term: (-frequencies[term], term))[:12]
+                block_keys = []
+                evidence = {
+                    "document_id": document_id,
+                    "filename": filename,
+                    "format": document_format,
+                    "office_source_type": source_type,
+                    "source_index": block.get("source_index"),
+                    "row_index": block.get("row_index"),
+                    "shape_index": block.get("shape_index"),
+                    "heading_level": block.get("heading_level"),
+                    "source": "Office document",
+                    "text": content[:700],
+                }
+                for term in selected_terms:
+                    key = add_node(term, "office_document", evidence, document_id)
+                    if key:
+                        block_keys.append(key)
+                unique_keys = sorted(set(block_keys))
+                for left_index, left in enumerate(unique_keys):
+                    for right in unique_keys[left_index + 1:]:
+                        add_edge(left, right, relation, evidence)
         except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
             continue
 
