@@ -40,6 +40,9 @@ type AskEvidence = {
 type Flashcard = { card_id: string; question: string; answer: string; source_label: string; timestamp_seconds: number; evidence: string; review?: { due: boolean; due_at: string | null; interval_days: number; repetitions: number; last_rating: number | null; }; };
 type QuizQuestion = { quiz_id: string; card_id: string; question: string; options: string[]; source_label: string; timestamp_seconds: number; evidence: string; };
 type QuizResult = { is_correct: boolean; correct_answer: string; evidence: string; timestamp_seconds: number; };
+type AIExamQuestion = { question_id: string; question: string; options: string[]; evidence_ids: string[] };
+type AIExam = { session_id: string; difficulty: string; question_count: number; questions: AIExamQuestion[]; provider: string; model: string; limitation: string };
+type AIExamResult = { is_correct: boolean; correct_answer: string; explanation: string; evidence: Array<{evidence_id:string;source:string;timestamp_seconds:number;text:string;frame?:string}> };
 type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
 type TutorEvidence = { evidence_id: string; source: string; source_type?: string; timestamp_seconds: number; text: string; frame?: string | null; document_id?: string; filename?: string; page_number?: number; section?: string | null };
 type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
@@ -128,6 +131,11 @@ export default function Home() {
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
   const [quizSelections, setQuizSelections] = useState<Record<string, number>>({});
   const [quizResults, setQuizResults] = useState<Record<string, QuizResult>>({});
+  const [aiExam, setAiExam] = useState<AIExam | null>(null);
+  const [aiExamDifficulty, setAiExamDifficulty] = useState("medium");
+  const [aiExamCount, setAiExamCount] = useState(5);
+  const [aiExamSelections, setAiExamSelections] = useState<Record<string, number>>({});
+  const [aiExamResults, setAiExamResults] = useState<Record<string, AIExamResult>>({});
   const [studyPlan, setStudyPlan] = useState<StudyPlan | null>(null);
   const [tutorQuestion, setTutorQuestion] = useState("");
   const [tutorSessionId, setTutorSessionId] = useState("");
@@ -573,6 +581,45 @@ export default function Home() {
     }
   }
 
+  async function generateAIExam() {
+    if (!job) return;
+    setBusy("ai-exam");
+    setError("");
+    setAiExam(null);
+    setAiExamSelections({});
+    setAiExamResults({});
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/exam`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question_count: aiExamCount, difficulty: aiExamDifficulty }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as AIExam;
+      setAiExam(data);
+      setNotice(`Created ${data.question_count} locally generated, source-linked exam questions.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate the AI exam. Check local Ollama.");
+    } finally { setBusy(""); }
+  }
+
+  async function submitAIExamAnswer(question: AIExamQuestion) {
+    if (!job || !aiExam || aiExamSelections[question.question_id] === undefined) return;
+    setBusy(`ai-exam-${question.question_id}`);
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/exam/attempts`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: aiExam.session_id, question_id: question.question_id, selected_option_index: aiExamSelections[question.question_id] }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as AIExamResult;
+      setAiExamResults((current) => ({ ...current, [question.question_id]: data }));
+      setNotice(data.is_correct ? "Correct — supported by the lecture." : "Answer checked. Review the explanation and source moments.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not submit this exam answer.");
+    } finally { setBusy(""); }
+  }
+
   async function buildKnowledgeGraph() {
     if (!job) return;
     setBusy("knowledge-graph");
@@ -993,6 +1040,33 @@ export default function Home() {
             })}</div>
             <p>Cards are mechanically extracted, not AI-validated. Check the source moment before relying on each answer.</p>
           </div>}
+          <section className="study-guide-output quiz-output ai-exam-panel">
+            <div className="study-guide-toolbar"><span>AI EXAMINER · LOCAL OLLAMA</span><span>Evidence-checked questions</span></div>
+            <div className="timeline-head"><div><h3>AI Examiner</h3><p>Generate a deeper exam from this lecture. Correct answers stay hidden until submission.</p></div><span className="step-label">NO CLOUD AI</span></div>
+            <div className="lecture-search ai-exam-controls">
+              <label>Difficulty <select aria-label="AI exam difficulty" value={aiExamDifficulty} onChange={(event) => setAiExamDifficulty(event.target.value)} disabled={!!busy}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
+              <label>Questions <select aria-label="AI exam question count" value={aiExamCount} onChange={(event) => setAiExamCount(Number(event.target.value))} disabled={!!busy}>{[3,5,7,10].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
+              <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateAIExam}>{busy === "ai-exam" ? "Generating locally…" : aiExam ? "Generate another exam" : "Generate AI exam"}</button>
+            </div>
+            <p className="search-footnote">Requires Ollama running locally and AI_STUDENT_LLM_PROVIDER=ollama. Questions are schema- and evidence-checked, not psychometrically validated.</p>
+            {aiExam && <>
+              <div className="study-guide-toolbar"><span>{aiExam.question_count} QUESTIONS · {aiExam.difficulty.toUpperCase()}</span><span>Model: {aiExam.model}</span></div>
+              {aiExam.questions.map((question, index) => {
+                const result = aiExamResults[question.question_id];
+                const selected = aiExamSelections[question.question_id];
+                return <section className="quiz-question" key={question.question_id}>
+                  <div className="quiz-question-heading"><span>AI QUESTION {String(index + 1).padStart(2, "0")}</span><small>{question.evidence_ids.join(" · ")}</small></div>
+                  <h4>{question.question}</h4>
+                  <div className="quiz-options">{question.options.map((option, optionIndex) => <button type="button" key={optionIndex} className={selected === optionIndex ? "quiz-option selected" : "quiz-option"} disabled={!!result || !!busy} aria-pressed={selected === optionIndex} onClick={() => setAiExamSelections((current) => ({ ...current, [question.question_id]: optionIndex }))}>{String.fromCharCode(65 + optionIndex)}. {option}</button>)}</div>
+                  {result ? <div className={result.is_correct ? "quiz-feedback correct" : "quiz-feedback incorrect"}>
+                    <b>{result.is_correct ? "Correct" : `Correct answer: ${result.correct_answer}`}</b><p>{result.explanation}</p>
+                    {result.evidence.map((item) => <button type="button" key={item.evidence_id} onClick={() => seek(item.timestamp_seconds)}><small>{item.evidence_id} · {item.source} · {timecode(item.timestamp_seconds)}</small><p>{item.text}</p></button>)}
+                  </div> : <button className="quiz-check-button" type="button" disabled={selected === undefined || !!busy} onClick={() => submitAIExamAnswer(question)}>{busy === `ai-exam-${question.question_id}` ? "Submitting…" : "Submit answer"}</button>}
+                </section>;
+              })}
+              <p>{aiExam.limitation}</p>
+            </>}
+          </section>
           <div className="study-guide-actions">
             <div><b>Lecture quiz</b><p>Create multiple-choice questions using other extracted lecture terms as distractors. Answers are checked locally against source evidence.</p></div>
             <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateQuiz}>{busy === "quiz" ? "Building quiz…" : "Create quiz"}</button>
