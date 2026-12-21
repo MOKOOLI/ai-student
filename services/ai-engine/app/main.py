@@ -1363,6 +1363,53 @@ def ask_lecture(
         "cloud_processing": False,
     }
 
+@app.get("/api/v1/videos/{job_id}/notes/structured")
+def get_structured_lecture_notes(job_id: str) -> dict[str, Any]:
+    """Return heuristic topic-grouped notes while preserving timestamped source provenance."""
+    validate_job_id(job_id)
+    job_dir = JOB_DIR / job_id
+    source_files = [path for path in job_dir.glob("source.*") if path.suffix.lower() in ALLOWED_EXTENSIONS] if job_dir.is_dir() else []
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Video job was not found.")
+    entries: list[dict[str, Any]] = []
+    try:
+        transcript_path = job_dir / "transcript.json"
+        if transcript_path.is_file():
+            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            for index, segment in enumerate(transcript.get("segments", []), start=1):
+                content = str(segment.get("text", "")).strip()
+                if content:
+                    entries.append({"evidence_id": f"speech-{index:06d}", "timestamp_seconds": float(segment["start"]), "end_seconds": float(segment.get("end", segment["start"])), "source_type": "transcript", "source_label": "Speech transcript", "text": content})
+        ocr_path = job_dir / "ocr.json"
+        if ocr_path.is_file():
+            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            for index, item in enumerate(ocr_output.get("results", []), start=1):
+                content = str(item.get("text", "")).strip()
+                if content:
+                    timestamp = float(item["timestamp_seconds"])
+                    entries.append({"evidence_id": f"slide-ocr-{index:06d}", "timestamp_seconds": timestamp, "end_seconds": timestamp, "source_type": "ocr", "source_label": "Slide text (OCR)", "text": content, "frame": item.get("frame")})
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored transcript or OCR data is invalid and could not be structured.") from exc
+    if not entries:
+        raise HTTPException(status_code=409, detail="No processed transcript or slide text is available yet.")
+    entries.sort(key=lambda item: (item["timestamp_seconds"], item["source_type"]))
+    # A long pause is a transparent organizational heuristic, not semantic topic detection.
+    groups: list[list[dict[str, Any]]] = []
+    for entry in entries:
+        if not groups or entry["timestamp_seconds"] - groups[-1][-1]["timestamp_seconds"] > 180:
+            groups.append([entry])
+        else:
+            groups[-1].append(entry)
+    sections = []
+    for index, group in enumerate(groups, start=1):
+        title_source = next((item["text"] for item in group if item["source_type"] == "ocr" and len(item["text"]) >= 4), group[0]["text"])
+        heading = " ".join(title_source.split())
+        if len(heading) > 90:
+            heading = heading[:87].rstrip() + "..."
+        sections.append({"section_id": f"section-{index:03d}", "title": heading, "start_seconds": group[0]["timestamp_seconds"], "end_seconds": max(item["end_seconds"] for item in group), "evidence_count": len(group), "evidence": group})
+    return {"job_id": job_id, "status": "structured", "section_count": len(sections), "evidence_count": len(entries), "sections": sections, "organization_method": "timestamp_gap_heuristic", "limitations": ["Section boundaries are estimated from pauses longer than three minutes; they are not semantic topic boundaries.", "Section titles reuse extracted OCR or transcript text and are not AI-generated summaries.", "Speech transcript and slide OCR remain distinct evidence types; nearby slide text is not assumed to have been spoken.", "Transcription and OCR may contain errors. Verify important statements against the original video."], "cloud_processing": False}
+
+
 @app.get("/api/v1/videos/{job_id}/notes")
 def export_lecture_notes(job_id: str):
     """Export processed lecture speech and slide text as a timestamped Markdown study note."""

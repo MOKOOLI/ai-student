@@ -595,6 +595,46 @@ def test_export_notes_merges_speech_and_ocr_with_timestamps(client):
     assert "not an AI-generated summary" in response.text
 
 
+def test_structured_notes_group_timestamped_speech_and_ocr_with_provenance(client):
+    job_id = "a" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(
+        __import__("json").dumps({"segments": [
+            {"start": 4, "end": 6, "text": "Mitochondria generate cellular energy."},
+            {"start": 12, "end": 15, "text": "ATP is produced during respiration."},
+            {"start": 420, "end": 425, "text": "The next lecture topic begins here."},
+        ]}), encoding="utf-8"
+    )
+    (job_dir / "ocr.json").write_text(
+        __import__("json").dumps({"results": [
+            {"timestamp_seconds": 2, "text": "CELLULAR RESPIRATION", "frame": "frame_1.jpg"},
+        ]}), encoding="utf-8"
+    )
+    response = client.get(f"/api/v1/videos/{job_id}/notes/structured")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["section_count"] == 2
+    assert body["evidence_count"] == 4
+    assert body["organization_method"] == "timestamp_gap_heuristic"
+    assert body["sections"][0]["evidence"][0]["source_type"] == "ocr"
+    assert body["sections"][0]["evidence"][0]["frame"] == "frame_1.jpg"
+    assert body["sections"][0]["evidence"][1]["source_type"] == "transcript"
+    assert "not semantic topic boundaries" in " ".join(body["limitations"])
+    assert body["cloud_processing"] is False
+
+
+def test_structured_notes_reject_missing_job_empty_material_and_invalid_id(client):
+    assert client.get(f"/api/v1/videos/{'b' * 32}/notes/structured").status_code == 404
+    assert client.get("/api/v1/videos/not-valid/notes/structured").status_code == 400
+    job_id = "c" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    assert client.get(f"/api/v1/videos/{job_id}/notes/structured").status_code == 409
+
+
 def test_export_notes_rejects_missing_job_and_empty_processed_material(client):
     missing = client.get(f"/api/v1/videos/{'e' * 32}/notes")
     assert missing.status_code == 404
