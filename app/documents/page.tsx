@@ -138,13 +138,13 @@ export default function DocumentsPage() {
       </section>
 
       <section className="documents-panel">
-        <div className="documents-section-head"><div><h2>Search all documents</h2><p>Literal, case-insensitive text search with source references.</p></div><span>{documents.length} FILES</span></div>
+        <div className="documents-section-head"><div><h2>Search all documents</h2><p>Ranked offline BM25 search with source references and matched terms.</p></div><span>{documents.length} FILES</span></div>
         <form className="documents-search" onSubmit={searchDocuments}>
           <input value={query} onChange={(event) => { setQuery(event.target.value); setHasSearched(false); setResults([]); }} minLength={2} maxLength={120} placeholder="Search a concept, phrase, or topic…" aria-label="Search documents" />
           <button type="submit" disabled={query.trim().length < 2 || !!busy}>{busy === "search" ? "Searching…" : "Search"}</button>
         </form>
         {results.length > 0 && <div className="documents-results">{results.map((item, index) => <button className="documents-result" type="button" key={`${item.document_id}-${index}`} onClick={() => openDocument(item.document_id)}>
-          <span><b>{item.filename}</b><small>{item.format.toUpperCase()} · {item.source_type.replaceAll("_", " ")} · {item.format === "pptx" ? "Slide" : "Block"} {item.source_index}{item.row_index ? ` · Row ${item.row_index}` : ""}</small></span>
+          <span><b>{item.filename}</b><small>{item.format.toUpperCase()} · {item.source_type.replaceAll("_", " ")} · {item.format === "pptx" ? "Slide" : "Block"} {item.source_index}{item.shape_index ? ` · Shape ${item.shape_index}` : ""}{item.row_index ? ` · Row ${item.row_index}` : ""} · BM25 {item.score.toFixed(2)} · Matched: {item.matched_terms.join(", ")}</small></span>
           <p>{item.excerpt}</p>
         </button>)}</div>}
         {hasSearched && results.length === 0 && !busy && <p className="documents-muted">No matching text was found in the indexed documents.</p>}
@@ -167,7 +167,7 @@ export default function DocumentsPage() {
 
       {error && <p className="documents-error" role="alert">{error}</p>}
       {notice && <p className="documents-notice" role="status">{notice}</p>}
-      <p className="documents-disclaimer">Current extraction covers text and table rows only. Embedded images, diagrams, speaker notes and media are not included. Search is literal rather than semantic; verify important information against the original file.</p>
+      <p className="documents-disclaimer">Current extraction covers text and table rows only. Embedded images, diagrams, speaker notes and media are not included. Search uses lexical BM25 ranking, not semantic understanding; verify important information against the original file.</p>
     </main>
   );
 }
