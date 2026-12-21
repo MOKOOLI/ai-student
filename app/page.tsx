@@ -12,6 +12,10 @@ type TimelineEvent = {
   text: string;
 };
 
+type StructuredNoteEvidence = { evidence_id: string; timestamp_seconds: number; end_seconds: number; source_type: "transcript" | "ocr"; source_label: string; text: string; frame?: string | null };
+type StructuredNoteSection = { section_id: string; title: string; start_seconds: number; end_seconds: number; evidence_count: number; evidence: StructuredNoteEvidence[] };
+type StructuredNotes = { section_count: number; evidence_count: number; sections: StructuredNoteSection[]; organization_method: string; limitations: string[] };
+
 type SearchResult = {
   result_id: string;
   source: "transcript" | "ocr";
@@ -115,6 +119,7 @@ export default function Home() {
   const [askEvidence, setAskEvidence] = useState<AskEvidence[]>([]);
   const [askMessage, setAskMessage] = useState("");
   const [askStatus, setAskStatus] = useState("");
+  const [structuredNotes, setStructuredNotes] = useState<StructuredNotes | null>(null);
   const [studyGuide, setStudyGuide] = useState("");
   const [studyGuideModel, setStudyGuideModel] = useState("");
   const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
@@ -406,6 +411,23 @@ export default function Home() {
       setNotice("Your timestamped lecture notes are ready.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not export lecture notes.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadStructuredNotes() {
+    if (!job) return;
+    setBusy("structured-notes");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/videos/${job.job_id}/notes/structured`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setStructuredNotes(data as StructuredNotes);
+      setNotice("Structured notes are ready. Sections use timestamp gaps and preserve the original evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not structure lecture notes.");
     } finally {
       setBusy("");
     }
@@ -868,6 +890,7 @@ export default function Home() {
               </div>
               <button className="refresh-button" disabled={!!busy} onClick={() => { void refreshStatus().then(() => refreshTimeline()).catch((e) => setError(e.message)); }}>↻ Refresh timeline</button>
               <button className="refresh-button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={exportNotes}>{busy === "notes" ? "Preparing notes…" : "↓ Export lecture notes (.md)"}</button>
+              <button className="refresh-button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={loadStructuredNotes}>{busy === "structured-notes" ? "Structuring notes…" : "Organize notes into sections"}</button>
             </div>}
           </div>
         </div>
@@ -877,6 +900,22 @@ export default function Home() {
             <span className="event-time">{timecode(event.timestamp_seconds)}</span><span className={event.event_type === "speech" ? "event-type speech" : "event-type slide"}>{event.event_type === "speech" ? "SPEECH" : "SLIDE"}</span><span className="event-text">{event.text}</span><span className="event-arrow">↗</span>
           </button>)}</div> : <div className="empty-timeline"><span>⌁</span><b>Your timeline is taking shape</b><p>Transcribe the audio and extract key frames to see timestamped lecture moments here.</p></div>}
         </div>}
+        {job && structuredNotes && <section className="panel search-panel structured-notes-panel">
+          <div className="timeline-head">
+            <div><h3>Structured lecture notes</h3><p>{structuredNotes.section_count} sections · {structuredNotes.evidence_count} source excerpts · local processing</p></div>
+            <span className="step-label">SOURCE-TRACEABLE</span>
+          </div>
+          {structuredNotes.sections.map((section) => <article className="plan-day" key={section.section_id}>
+            <div className="plan-day-head"><b>{section.title}</b><span>{timecode(section.start_seconds)}–{timecode(section.end_seconds)}</span><small>{section.evidence_count} excerpts</small></div>
+            <div className="event-list">{section.evidence.map((item) => <button className="event-row" type="button" key={item.evidence_id} onClick={() => seek(item.timestamp_seconds)}>
+              <span className="event-time">{timecode(item.timestamp_seconds)}</span>
+              <span className={item.source_type === "transcript" ? "event-type speech" : "event-type slide"}>{item.source_type === "transcript" ? "SPEECH" : "SLIDE"}</span>
+              <span className="event-text">{item.text}<small className="matched-terms">{item.source_label}{item.frame ? ` · ${item.frame}` : ""}</small></span>
+              <span className="event-arrow">↗</span>
+            </button>)}</div>
+          </article>)}
+          <ul className="kg-limitations">{structuredNotes.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        </section>}
         {job && <div className="panel search-panel">
           <div className="timeline-head"><div><h3>Search this lecture</h3><p>Find words in the transcript and extracted slide text.</p></div><span className="step-label">LOCAL TEXT SEARCH</span></div>
           <form className="lecture-search" onSubmit={searchLecture}>
