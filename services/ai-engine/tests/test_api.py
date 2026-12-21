@@ -1164,6 +1164,69 @@ def test_learner_knowledge_graph_validates_limits_and_handles_empty_library(clie
 
 
 
+def test_research_knowledge_graph_merges_lecture_and_pdf_terms_with_source_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    job_id = "e" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    lecture_text = (
+        "Mitochondria drive oxidative phosphorylation and phosphorylation supports ATP production. "
+        "Mitochondria use oxidative phosphorylation to generate cellular energy."
+    )
+    (job_dir / "transcript.json").write_text(json.dumps({
+        "segments": [{"start": 24, "text": lecture_text}]
+    }), encoding="utf-8")
+
+    research_root = tmp_path / "research"
+    document_id = "f" * 32
+    document_dir = research_root / document_id
+    document_dir.mkdir(parents=True)
+    (document_dir / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-energy-review.pdf"},
+        "pages": [{
+            "page_number": 9,
+            "text": (
+                "Oxidative phosphorylation is central to mitochondria. "
+                "Phosphorylation supports mitochondrial ATP production. "
+                "Mitochondria regulate phosphorylation pathways."
+            ),
+        }],
+        "sections": [{"heading": "Results", "page_start": 9, "page_end": 9}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "learner_lectures_and_research_library"
+    assert body["processed_lecture_count"] == 1
+    assert body["processed_document_count"] == 1
+    assert body["cloud_processing"] is False
+    shared = next(node for node in body["nodes"] if node["label"].casefold() == "phosphorylation")
+    assert shared["cross_source"] is True
+    assert shared["source_types"] == ["lecture", "research_paper"]
+    assert shared["job_ids"] == [job_id]
+    assert shared["document_ids"] == [document_id]
+    assert any(item.get("page_number") == 9 and item.get("section") == "Results" for item in shared["evidence"])
+    assert any(item.get("timestamp_seconds") == 24 for item in shared["evidence"])
+    assert all(edge["relation"] in {
+        "co-mentioned-within-lecture-segment", "co-mentioned-on-research-page"
+    } for edge in body["edges"])
+    assert "exact labels only" in " ".join(body["limitations"])
+
+
+def test_research_knowledge_graph_validates_limits_and_handles_empty_sources(client):
+    assert client.get("/api/v1/research-knowledge-graph?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/research-knowledge-graph?max_documents=0").status_code == 422
+    assert client.get("/api/v1/research-knowledge-graph?max_concepts=2").status_code == 422
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    assert response.json()["nodes"] == []
+    assert response.json()["edges"] == []
+
+
 def test_learner_learning_analytics_aggregates_observed_signals_without_mastery_score(client):
     import json
     from datetime import datetime, timedelta, timezone
