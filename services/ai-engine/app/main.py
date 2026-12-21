@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from app.document_ingestion import router as document_router
+from app.document_ingestion import DOCUMENTS_DIR, router as document_router
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.getenv("AI_STUDENT_DATA_DIR", str(APP_ROOT / "data"))).resolve()
@@ -1533,6 +1533,71 @@ def build_learner_knowledge_graph(
                 if len(merged_edge["evidence"]) < 12:
                     merged_edge["evidence"].append({"job_id": job_id, **evidence})
 
+    office_paths = sorted(
+        DOCUMENTS_DIR.glob("*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    ) if DOCUMENTS_DIR.is_dir() else []
+    processed_office_documents: list[str] = []
+    office_relation_by_block = {
+        "paragraph": "co-mentioned-in-office-paragraph",
+        "table_row": "co-mentioned-in-office-table-row",
+        "slide_text": "co-mentioned-in-office-slide-shape",
+        "slide_table_row": "co-mentioned-in-office-slide-table-row",
+    }
+    for path in office_paths[:max_documents]:
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            metadata = stored.get("metadata", {})
+            blocks = stored.get("blocks", [])
+            if not isinstance(metadata, dict) or not isinstance(blocks, list):
+                continue
+            document_id = str(metadata.get("document_id", path.stem))
+            if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
+                continue
+            filename = str(metadata.get("filename", path.stem))
+            document_format = str(metadata.get("format", Path(filename).suffix.lstrip(".").lower()))
+            processed_office_documents.append(document_id)
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                content = str(block.get("text", "")).strip()
+                source_type = str(block.get("source_type", ""))
+                relation = office_relation_by_block.get(source_type)
+                if not content or relation is None:
+                    continue
+                tokens = [
+                    token.casefold() for token in re.findall(r"[^\\W_]+", content, flags=re.UNICODE)
+                    if len(token) >= 6 and not token.isdigit() and token.casefold() not in stop_words
+                ]
+                frequencies: dict[str, int] = {}
+                for token in tokens:
+                    frequencies[token] = frequencies.get(token, 0) + 1
+                selected_terms = sorted(frequencies, key=lambda term: (-frequencies[term], term))[:12]
+                block_keys = []
+                evidence = {
+                    "document_id": document_id,
+                    "filename": filename,
+                    "format": document_format,
+                    "office_source_type": source_type,
+                    "source_index": block.get("source_index"),
+                    "row_index": block.get("row_index"),
+                    "shape_index": block.get("shape_index"),
+                    "heading_level": block.get("heading_level"),
+                    "source": "Office document",
+                    "text": content[:700],
+                }
+                for term in selected_terms:
+                    key = add_node(term, "office_document", evidence, document_id)
+                    if key:
+                        block_keys.append(key)
+                unique_keys = sorted(set(block_keys))
+                for left_index, left in enumerate(unique_keys):
+                    for right in unique_keys[left_index + 1:]:
+                        add_edge(left, right, relation, evidence)
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            continue
+
     ranked_nodes = sorted(
         nodes_by_label.values(),
         key=lambda item: (-len(item["job_ids"]), -item["mentions"], item["label"].casefold()),
@@ -1595,12 +1660,16 @@ def build_research_knowledge_graph(
             "source_types": set(),
             "job_ids": set(),
             "document_ids": set(),
+            "office_document_ids": set(),
             "evidence": [],
         })
         node["mentions"] += 1
         node["source_types"].add(source_type)
         if source_type == "lecture":
             node["job_ids"].add(source_id)
+        elif source_type == "office_document":
+            node["document_ids"].add(source_id)
+            node["office_document_ids"].add(source_id)
         else:
             node["document_ids"].add(source_id)
         if len(node["evidence"]) < 12:
@@ -1752,12 +1821,14 @@ def build_research_knowledge_graph(
     ]
     ranked_edges.sort(key=lambda item: (-item["weight"], item["id"]))
     nodes = [{
-        **{key: value for key, value in item.items() if key not in {"source_types", "job_ids", "document_ids"}},
+        **{key: value for key, value in item.items() if key not in {"source_types", "job_ids", "document_ids", "office_document_ids"}},
         "source_types": sorted(item["source_types"]),
         "job_ids": sorted(item["job_ids"]),
         "document_ids": sorted(item["document_ids"]),
+        "office_document_ids": sorted(item["office_document_ids"]),
         "lecture_count": len(item["job_ids"]),
-        "research_document_count": len(item["document_ids"]),
+        "research_document_count": len(item["document_ids"]) - len(item["office_document_ids"]),
+        "office_document_count": len(item["office_document_ids"]),
         "cross_source": len(item["source_types"]) > 1,
     } for item in ranked_nodes]
     return {
@@ -1768,6 +1839,9 @@ def build_research_knowledge_graph(
         "available_document_count": len(document_paths),
         "processed_job_ids": processed_job_ids,
         "processed_document_ids": processed_documents,
+        "processed_office_document_count": len(processed_office_documents),
+        "available_office_document_count": len(office_paths),
+        "processed_office_document_ids": processed_office_documents,
         "nodes": nodes,
         "edges": ranked_edges[:400],
         "concept_count": len(nodes),
@@ -1778,9 +1852,10 @@ def build_research_knowledge_graph(
         "limitations": [
             "Lecture concept labels reuse the existing extractive flashcard heuristic; paper terms are frequent page-level tokens, not validated scientific concepts.",
             "Cross-source matches use case-insensitive exact labels only; synonyms, translations, abbreviations, and scientific equivalence are not inferred.",
-            "Edges indicate co-mentions in one lecture segment or one PDF page only; they do not establish causality, hierarchy, or semantic relationships.",
+            "Edges indicate co-mentions within one lecture segment, PDF page, or Office paragraph/table row/slide block; they do not establish causality, hierarchy, or semantic relationships.",
             "Research-page term extraction may include generic or noisy tokens; inspect filename, page, section, and excerpt before relying on a match.",
             "Scanned or image-only PDF pages without extracted text are not represented.",
+            "Office terms are frequent extracted block tokens; embedded images, diagrams, speaker notes, and visual page layout are not analyzed.",
         ],
     }
 
