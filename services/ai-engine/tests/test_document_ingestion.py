@@ -118,7 +118,7 @@ def test_pptx_parser_joins_text_frame_paragraphs_with_real_newlines():
     presentation.save(output)
 
     blocks = document_ingestion._extract_pptx(output.getvalue())
-    assert blocks[0]["text"] == "First concept\\nSecond concept"
+    assert blocks[0]["text"] == "First concept\nSecond concept"
 
 
 def test_document_search_ranks_relevant_blocks_with_bm25(tmp_path, monkeypatch):
