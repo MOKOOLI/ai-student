@@ -1570,3 +1570,68 @@ def test_research_compare_requires_two_to_ten_valid_documents(client):
     assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32},not-valid").status_code == 400
     assert client.get(f"/api/v1/research/compare?document_ids={'e' * 32},{'f' * 32}").status_code == 404
 
+
+
+def test_research_knowledge_graph_includes_office_documents_with_block_provenance(client, monkeypatch, tmp_path):
+    import json
+
+    document_id = "a" * 32
+    office_root = tmp_path / "documents"
+    office_root.mkdir()
+    (office_root / f"{document_id}.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id, "filename": "cell-therapy-review.docx", "format": "docx"},
+        "blocks": [
+            {
+                "source_type": "paragraph",
+                "source_index": 4,
+                "heading_level": "Heading 2",
+                "text": "Mitochondria regulate phosphorylation and phosphorylation supports ATP production.",
+            },
+            {
+                "source_type": "table_row",
+                "source_index": 2,
+                "row_index": 3,
+                "text": "Phosphorylation | mitochondrial ATP",
+            },
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["processed_office_document_count"] == 1
+    assert body["available_office_document_count"] == 1
+    node = next(item for item in body["nodes"] if item["label"].casefold() == "phosphorylation")
+    assert "office_document" in node["source_types"]
+    assert node["office_document_count"] == 1
+    assert node["research_document_count"] == 0
+    assert node["document_ids"] == [document_id]
+    assert any(
+        item["filename"] == "cell-therapy-review.docx"
+        and item["office_source_type"] == "paragraph"
+        and item["source_index"] == 4
+        and item["heading_level"] == "Heading 2"
+        for item in node["evidence"]
+    )
+    assert any(
+        item.get("office_source_type") == "table_row" and item.get("row_index") == 3
+        for item in node["evidence"]
+    )
+    assert any(edge["relation"] == "co-mentioned-in-office-paragraph" for edge in body["edges"])
+    assert any(edge["relation"] == "co-mentioned-in-office-table-row" for edge in body["edges"])
+    assert body["cloud_processing"] is False
+
+
+def test_research_knowledge_graph_skips_malformed_office_documents(client, monkeypatch, tmp_path):
+    import json
+
+    office_root = tmp_path / "documents"
+    office_root.mkdir()
+    (office_root / "broken.json").write_text("{not-json", encoding="utf-8")
+    (office_root / "wrong-shape.json").write_text(json.dumps({"metadata": [], "blocks": {}}), encoding="utf-8")
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", office_root)
+    response = client.get("/api/v1/research-knowledge-graph")
+    assert response.status_code == 200
+    assert response.json()["processed_office_document_count"] == 0
+    assert response.json()["nodes"] == []
