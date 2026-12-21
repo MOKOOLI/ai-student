@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type TimelineEvent = {
   event_id?: string;
@@ -138,6 +138,22 @@ export default function Home() {
 
   const speechCount = useMemo(() => events.filter((e) => e.event_type === "speech").length, [events]);
   const slideCount = events.length - speechCount;
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API}/api/v1/research/documents`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(await readError(response));
+        return response.json();
+      })
+      .then((data) => {
+        if (active) setResearchDocuments(Array.isArray(data.documents) ? data.documents : []);
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : "Could not load the research library.");
+      });
+    return () => { active = false; };
+  }, []);
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] || null;
