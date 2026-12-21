@@ -132,12 +132,12 @@ def _validate_research_selection(document_ids: str) -> list[str]:
 
 def _research_sentences(text: str) -> list[str]:
     import re
-    return [part.strip() for part in re.split(r"(?<=[.!?])\\s+", text) if part.strip()]
+    return [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
 
 
 def _research_evidence_item(sentence: str, section: dict[str, Any], pages: list[dict[str, Any]]) -> dict[str, Any]:
     import re
-    normalized = lambda value: " ".join(re.findall(r"\\w+", value.casefold()))
+    normalized = lambda value: " ".join(re.findall(r"\w+", value.casefold()))
     needle = normalized(sentence)
     match = next((page for page in pages if needle and needle in normalized(str(page.get("text", "")))), None)
     item = {
@@ -157,13 +157,13 @@ def _research_evidence_item(sentence: str, section: dict[str, Any], pages: list[
 def _build_research_evidence_matrix(document: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     import re
     patterns = {
-        "study_design": r"\\b(prospective|retrospective|randomi[sz]ed|cohort|case[- ]control|cross[- ]sectional|phase [1-4]|systematic review|meta-analysis)\\b",
-        "population": r"\\b(patients?|participants?|subjects?|children|adults|donors?|recipients?)\\b",
-        "intervention": r"\\b(received|treated|infusion|administered|transplantation|therapy|intervention|cells? were)\\b",
-        "comparator": r"\\b(control group|placebo|standard of care|comparator|compared with|versus|\\bvs\\.?)\\b",
-        "outcomes": r"\\b(primary endpoint|secondary endpoint|overall response|progression[- ]free survival|overall survival|event[- ]free survival|adverse events?|outcome)\\b",
-        "results": r"\\b(hazard ratio|confidence interval|increased|decreased|improved|reduced|response rate|survival|viability)\\b",
-        "limitations": r"\\b(limitation|small sample|single[- ]center|single[- ]centre|bias|underpowered|however)\\b",
+        "study_design": r"\b(prospective|retrospective|randomi[sz]ed|cohort|case[- ]control|cross[- ]sectional|phase [1-4]|systematic review|meta-analysis)\b",
+        "population": r"\b(patients?|participants?|subjects?|children|adults|donors?|recipients?)\b",
+        "intervention": r"\b(received|treated|infusion|administered|transplantation|therapy|intervention|cells? were)\b",
+        "comparator": r"\b(control group|placebo|standard of care|comparator|compared with|versus|\bvs\.?)\b",
+        "outcomes": r"\b(primary endpoint|secondary endpoint|overall response|progression[- ]free survival|overall survival|event[- ]free survival|adverse events?|outcome)\b",
+        "results": r"\b(hazard ratio|confidence interval|increased|decreased|improved|reduced|response rate|survival|viability)\b",
+        "limitations": r"\b(limitation|small sample|single[- ]center|single[- ]centre|bias|underpowered|however)\b",
     }
     matrix: dict[str, list[dict[str, Any]]] = {}
     pages = document.get("pages", []) if isinstance(document.get("pages", []), list) else []
