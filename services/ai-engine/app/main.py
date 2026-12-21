@@ -2308,7 +2308,7 @@ def get_learner_learning_analytics(
 
     ranked = sorted(
         concepts.values(),
-        key=lambda item: (-len(item["job_ids"]), -item["incorrect_quiz_attempts"], item["label"].casefold()),
+        key=lambda item: (-len(item["job_ids"]), -(item["incorrect_exam_attempts"] + item["incorrect_quiz_attempts"]), item["label"].casefold()),
     )[:max_concepts]
     output_concepts = []
     for item in ranked:
