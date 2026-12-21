@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -270,35 +271,202 @@ def search_research_documents(
     q: str = Query(..., min_length=2, max_length=120),
     max_results: int = Query(20, ge=1, le=100),
 ) -> dict[str, Any]:
+    """Rank extracted PDF pages and Office blocks with local BM25; no embeddings or cloud calls."""
     query = q.strip()
-    if len(query) < 2:
-        raise HTTPException(status_code=422, detail="Search query must contain at least two non-space characters.")
-    results = []
+    query_terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query.casefold(), flags=re.UNICODE)))
+    if not query_terms:
+        raise HTTPException(status_code=422, detail="Search query must contain at least one searchable word.")
+
+    corpus: list[dict[str, Any]] = []
     if RESEARCH_DIR.is_dir():
         for path in RESEARCH_DIR.glob("*/document.json"):
             try:
                 stored = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(stored, dict):
+                    continue
                 metadata = stored.get("metadata", {})
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                sections = stored.get("sections", [])
+                if not isinstance(sections, list):
+                    sections = []
                 for page in stored.get("pages", []):
-                    text = str(page.get("text", ""))
-                    position = text.casefold().find(query.casefold())
-                    if position < 0:
+                    if not isinstance(page, dict):
                         continue
-                    left, right = max(0, position - 180), min(len(text), position + len(query) + 260)
-                    results.append({
+                    content = str(page.get("text", "")).strip()
+                    tokens = re.findall(r"[^\W_]+", content.casefold(), flags=re.UNICODE)
+                    if not tokens:
+                        continue
+                    page_number = int(page.get("page_number", 1) or 1)
+                    section_name = next((
+                        str(section.get("heading")) for section in sections
+                        if isinstance(section, dict)
+                        and int(section.get("page_start", 1) or 1) <= page_number
+                        <= int(section.get("page_end", section.get("page_start", 1)) or 1)
+                    ), None)
+                    corpus.append({
                         "document_id": metadata.get("document_id", path.parent.name),
                         "filename": metadata.get("filename", "research.pdf"),
-                        "page_number": page.get("page_number"),
-                        "evidence_location": f"page {page.get('page_number')}",
-                        "excerpt": ("…" if left else "") + text[left:right] + ("…" if right < len(text) else ""),
+                        "format": "pdf",
+                        "source_type": "research_pdf",
+                        "location": f"page {page_number}",
+                        "page_number": page_number,
+                        "section": section_name,
+                        "office_source_type": None,
+                        "source_index": None,
+                        "row_index": None,
+                        "shape_index": None,
+                        "text": content,
+                        "tokens": tokens,
                     })
-                    if len(results) >= max_results:
+                    if len(corpus) >= 10000:
                         break
-            except (OSError, json.JSONDecodeError, AttributeError, TypeError):
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
                 continue
-            if len(results) >= max_results:
+            if len(corpus) >= 10000:
                 break
-    return {"query": query, "results": results, "count": len(results), "method": "literal_case_insensitive", "cloud_processing": False}
+
+    if len(corpus) < 10000 and DOCUMENTS_DIR.is_dir():
+        for path in DOCUMENTS_DIR.glob("*.json"):
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(stored, dict):
+                    continue
+                metadata = stored.get("metadata", {})
+                blocks = stored.get("blocks", [])
+                if not isinstance(metadata, dict) or not isinstance(blocks, list):
+                    continue
+                for block in blocks:
+                    if not isinstance(block, dict):
+                        continue
+                    content = str(block.get("text", "")).strip()
+                    tokens = re.findall(r"[^\W_]+", content.casefold(), flags=re.UNICODE)
+                    if not tokens:
+                        continue
+                    source_type = str(block.get("source_type", ""))
+                    source_index = block.get("source_index")
+                    row_index = block.get("row_index")
+                    shape_index = block.get("shape_index")
+                    if source_type == "paragraph":
+                        location = f"paragraph {source_index or '—'}"
+                    elif source_type == "table_row":
+                        location = f"table {source_index or '—'}, row {row_index or '—'}"
+                    elif source_type == "slide_text":
+                        location = f"slide {source_index or '—'}, shape {shape_index or '—'}"
+                    elif source_type == "slide_table_row":
+                        location = f"slide {source_index or '—'}, shape {shape_index or '—'}, row {row_index or '—'}"
+                    else:
+                        location = "Office document block"
+                    corpus.append({
+                        "document_id": metadata.get("document_id", path.stem),
+                        "filename": metadata.get("filename", path.stem),
+                        "format": metadata.get("format", Path(str(metadata.get("filename", path.name))).suffix.lstrip(".").lower()),
+                        "source_type": "office_document",
+                        "location": location,
+                        "page_number": None,
+                        "section": block.get("heading_level"),
+                        "office_source_type": source_type,
+                        "source_index": source_index,
+                        "row_index": row_index,
+                        "shape_index": shape_index,
+                        "text": content,
+                        "tokens": tokens,
+                    })
+                    if len(corpus) >= 10000:
+                        break
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+                continue
+            if len(corpus) >= 10000:
+                break
+
+    if not corpus:
+        return {
+            "query": query, "results": [], "count": 0,
+            "method": "local_bm25_hybrid_library_search",
+            "corpus_units": 0, "cloud_processing": False,
+            "limitations": [
+                "BM25 is lexical retrieval, not semantic or embedding-based retrieval.",
+                "Only extracted text is searchable; scanned PDF images, embedded Office images and speaker notes are excluded.",
+            ],
+        }
+
+    for item in corpus:
+        frequencies: dict[str, int] = {}
+        for token in item["tokens"]:
+            frequencies[token] = frequencies.get(token, 0) + 1
+        item["term_frequencies"] = frequencies
+    corpus_size = len(corpus)
+    average_length = sum(len(item["tokens"]) for item in corpus) / corpus_size or 1.0
+    document_frequency = {
+        term: sum(1 for item in corpus if item["term_frequencies"].get(term, 0) > 0)
+        for term in query_terms
+    }
+    inverse_document_frequency = {
+        term: math.log(1.0 + (corpus_size - frequency + 0.5) / (frequency + 0.5))
+        for term, frequency in document_frequency.items()
+    }
+    ranked: list[tuple[float, dict[str, Any], list[str]]] = []
+    k1, b = 1.5, 0.75
+    for item in corpus:
+        length = len(item["tokens"])
+        score = 0.0
+        matched_terms = []
+        for term in query_terms:
+            frequency = item["term_frequencies"].get(term, 0)
+            if not frequency:
+                continue
+            matched_terms.append(term)
+            denominator = frequency + k1 * (1.0 - b + b * length / average_length)
+            score += inverse_document_frequency[term] * (frequency * (k1 + 1.0)) / denominator
+        if score <= 0:
+            continue
+        if query.casefold() in item["text"].casefold():
+            score *= 1.15
+        ranked.append((score, item, matched_terms))
+
+    ranked.sort(key=lambda entry: (
+        -entry[0],
+        str(entry[1]["filename"]).casefold(),
+        str(entry[1]["location"]),
+    ))
+    results = []
+    for score, item, matched_terms in ranked[:max_results]:
+        content = item["text"]
+        positions = [content.casefold().find(term) for term in matched_terms]
+        positions = [position for position in positions if position >= 0]
+        position = min(positions) if positions else 0
+        left, right = max(0, position - 180), min(len(content), position + 260)
+        results.append({
+            "document_id": item["document_id"],
+            "filename": item["filename"],
+            "format": item["format"],
+            "source_type": item["source_type"],
+            "page_number": item["page_number"],
+            "section": item["section"],
+            "office_source_type": item["office_source_type"],
+            "source_index": item["source_index"],
+            "row_index": item["row_index"],
+            "shape_index": item["shape_index"],
+            "evidence_location": item["location"],
+            "excerpt": ("…" if left else "") + content[left:right] + ("…" if right < len(content) else ""),
+            "match_count_on_page": len(matched_terms),
+            "matched_terms": matched_terms,
+            "score": round(score, 6),
+            "match_type": "bm25_lexical",
+        })
+    return {
+        "query": query,
+        "results": results,
+        "count": len(results),
+        "corpus_units": corpus_size,
+        "method": "local_bm25_hybrid_library_search",
+        "cloud_processing": False,
+        "limitations": [
+            "BM25 is lexical retrieval, not semantic or embedding-based retrieval; related concepts without shared terms may not match.",
+            "Only extracted text is searchable; scanned PDF images, embedded Office images and speaker notes are excluded.",
+            "Scores rank matches within this indexed corpus and are not probabilities or measures of scientific evidence quality.",
+        ],
+    }
 
 
 @app.get("/api/v1/research/compare")
