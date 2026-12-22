@@ -1,9 +1,15 @@
 # Local readiness check
 
-Run from the repository root in PowerShell:
+Run from the repository root in PowerShell 7:
 
 ~~~powershell
 pwsh -NoProfile -File .\scripts\doctor.ps1
+~~~
+
+If only Windows PowerShell 5.1 is available, use:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\doctor.ps1
 ~~~
 
 To use the project virtual environment explicitly:
