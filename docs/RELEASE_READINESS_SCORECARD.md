@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit at this snapshot:** `800e1baf7275db13473fd9f43dd5091916ce8566`
+**Main commit at this snapshot:** `36311205545f25a5a16ac28ff9480f582809d270`
 
 ## Executive decision
 
@@ -23,7 +23,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
 | Main branch CI | Backend: 126 tests passed on Windows after prerequisite setup (PR #50). Frontend: `npm ci`, typecheck and production build passed; 5 Playwright Chromium browser tests passed: workspace rendering, upload gating, guided practice with mocked API responses, keyboard navigation and responsive overflow checks at 390/430/768px. CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed, with one documented unpatched medium Pillow exception. | All relevant backend, frontend, browser and security checks passed. Latest main at this snapshot is `800e1baf7275db13473fd9f43dd5091916ce8566`; PR #55 adds a targeted CSS fix and responsive/keyboard tests, with production rollout pending. |
-| Production frontend | Vercel deployment `dpl_Cy3HoKNjA4gwebM9mueWnDpfjZ2W` is `READY` at [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app), commit `680da105` | Current live build is confirmed. PR #55 contains a CSS fix for a 6px tablet overflow; its production rollout remains pending until the post-merge Vercel deployment is READY. |
+| Production frontend | Vercel deployment `dpl_Cy3HoKNjA4gwebM9mueWnDpfjZ2W` remains `READY` at [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app), commit `680da105` | PR #55 is merged on main (`36311205545f25a5a16ac28ff9480f582809d270`) and its 6px tablet-overflow fix passed CI, but Vercel has not created a new Production deployment; the live alias still serves `680da105`. Retry after the free-tier deployment limit resets. |
 | Windows runtime | Read-only `scripts/doctor.ps1` and `docs/LOCAL_READINESS.md` added; Windows Runner validated JSON output and passed 126 API tests after prerequisite setup | CI validated; actual owner machine, real media/document ingestion, CPU Whisper, Tesseract and Ollama still require a local smoke test |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
 | Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, CodeQL, npm audit, pip-audit and weekly Dependabot | Improved; one documented medium Pillow exception remains until upstream 13.1.0; full threat review, concurrent writes and deletion/backup behavior still pending |
@@ -35,7 +35,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 ### P0 — Must pass before release
 
 - [x] Latest backend code passed 126 API tests on Windows after prerequisite setup; later main changes do not alter the backend runtime.
-- [x] Latest frontend source on PR #55 passed `npm ci`, TypeScript, production build and 5 Playwright Chromium tests.
+- [x] Latest main frontend source passed `npm ci`, TypeScript, production build and 5 Playwright Chromium tests.
 - [ ] Deploy and verify the tablet-overflow CSS fix in Vercel; the current live deployment is still commit `680da105`.
 - [ ] Verify a real local AI Engine connection and complete learner workflows against the deployed frontend.
 - [ ] Windows end-to-end smoke test passes for video, PDF, DOCX and PPTX ingestion.
