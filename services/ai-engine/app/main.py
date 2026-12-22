@@ -2713,6 +2713,166 @@ def submit_ai_exam_attempt(job_id: str, payload: ExamAttemptRequest) -> dict[str
     }
 
 
+@app.get("/api/v1/study-plan")
+def get_library_adaptive_study_plan(
+    days: int = Query(7, ge=1, le=30),
+    minutes_per_day: int = Query(30, ge=10, le=240),
+    max_jobs: int = Query(20, ge=1, le=100),
+) -> dict[str, Any]:
+    """Build one capacity-aware study plan across the learner's local lecture library."""
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+
+    queues: dict[str, list[dict[str, Any]]] = {
+        "review_due": [],
+        "retry_mistakes": [],
+        "retry_exam_mistakes": [],
+        "learn_new": [],
+    }
+    totals = {
+        "total_flashcards": 0,
+        "due_flashcards": 0,
+        "new_flashcards": 0,
+        "missed_quiz_questions": 0,
+        "missed_ai_exam_questions": 0,
+    }
+    processed_job_ids: list[str] = []
+    skipped_lectures: list[dict[str, str]] = []
+
+    for folder in candidates[:max_jobs]:
+        job_id = folder.name
+        try:
+            plan = get_adaptive_study_plan(
+                job_id=job_id,
+                days=days,
+                minutes_per_day=minutes_per_day,
+            )
+        except HTTPException as exc:
+            skipped_lectures.append({
+                "job_id": job_id,
+                "reason": "saved_learning_data_unavailable",
+                "detail": str(exc.detail),
+            })
+            continue
+
+        processed_job_ids.append(job_id)
+        for key in totals:
+            totals[key] += int(plan["progress"].get(key, 0))
+
+        for day in plan["days"]:
+            for task in day["tasks"]:
+                kind = task["kind"]
+                if kind not in queues:
+                    continue
+                for source_id in task["source_ids"]:
+                    queues[kind].append({
+                        "job_id": job_id,
+                        "source_id": str(source_id),
+                    })
+
+    now = datetime.now(timezone.utc)
+    daily = [{
+        "date": (now + timedelta(days=offset)).date().isoformat(),
+        "day_number": offset + 1,
+        "capacity_minutes": minutes_per_day,
+        "estimated_minutes": 0,
+        "tasks": [],
+    } for offset in range(days)]
+
+    minutes_per_item = {
+        "review_due": 2,
+        "retry_mistakes": 4,
+        "retry_exam_mistakes": 5,
+        "learn_new": 2,
+    }
+    titles = {
+        "review_due": "Review due flashcards",
+        "retry_mistakes": "Retry missed quiz questions",
+        "retry_exam_mistakes": "Revisit missed AI exam questions",
+        "learn_new": "Learn new flashcards",
+    }
+    cursors = {kind: 0 for kind in queues}
+    for day in daily:
+        for kind in ("review_due", "retry_mistakes", "retry_exam_mistakes", "learn_new"):
+            remaining = minutes_per_day - day["estimated_minutes"]
+            capacity = remaining // minutes_per_item[kind]
+            while capacity > 0 and cursors[kind] < len(queues[kind]):
+                first = queues[kind][cursors[kind]]
+                job_id = first["job_id"]
+                same_job_items = []
+                while (
+                    cursors[kind] < len(queues[kind])
+                    and queues[kind][cursors[kind]]["job_id"] == job_id
+                    and len(same_job_items) < capacity
+                ):
+                    same_job_items.append(queues[kind][cursors[kind]]["source_id"])
+                    cursors[kind] += 1
+                if not same_job_items:
+                    break
+                estimate = len(same_job_items) * minutes_per_item[kind]
+                day["tasks"].append({
+                    "kind": kind,
+                    "title": titles[kind],
+                    "job_id": job_id,
+                    "item_count": len(same_job_items),
+                    "estimated_minutes": estimate,
+                    "source_ids": same_job_items,
+                })
+                day["estimated_minutes"] += estimate
+                capacity = (minutes_per_day - day["estimated_minutes"]) // minutes_per_item[kind]
+
+    scheduled_by_kind = {
+        kind: sum(
+            task["item_count"]
+            for day in daily
+            for task in day["tasks"]
+            if task["kind"] == kind
+        )
+        for kind in queues
+    }
+    scheduled = {
+        "due_flashcards": scheduled_by_kind["review_due"],
+        "quiz_retries": scheduled_by_kind["retry_mistakes"],
+        "ai_exam_retries": scheduled_by_kind["retry_exam_mistakes"],
+        "new_flashcards": scheduled_by_kind["learn_new"],
+    }
+    unscheduled = {
+        "due_flashcards": totals["due_flashcards"] - scheduled["due_flashcards"],
+        "quiz_retries": totals["missed_quiz_questions"] - scheduled["quiz_retries"],
+        "ai_exam_retries": totals["missed_ai_exam_questions"] - scheduled["ai_exam_retries"],
+        "new_flashcards": totals["new_flashcards"] - scheduled["new_flashcards"],
+    }
+    return {
+        "scope": "learner_local_library",
+        "status": "generated",
+        "horizon_days": days,
+        "minutes_per_day": minutes_per_day,
+        "processed_lecture_count": len(processed_job_ids),
+        "available_lecture_count": len(candidates),
+        "processed_job_ids": processed_job_ids,
+        "skipped_lectures": skipped_lectures,
+        "progress": totals,
+        "scheduled": scheduled,
+        "unscheduled": unscheduled,
+        "days": daily,
+        "planning_method": "library_wide_priority_queue_due_reviews_then_missed_quizzes_then_missed_ai_exam_questions_then_new_cards",
+        "cloud_processing": False,
+        "limitations": [
+            "The plan aggregates saved local activity from the most recently updated lecture folders; it does not infer learning from passive video views.",
+            "A shared daily time budget is enforced across lectures, rather than granting every lecture its own full daily capacity.",
+            "Task estimates are transparent heuristics, not measured completion times or a validated mastery model.",
+            "Lectures with unreadable saved learning data are listed as skipped instead of silently treated as complete.",
+        ],
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/study-plan")
 def get_adaptive_study_plan(
     job_id: str,
