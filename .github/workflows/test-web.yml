@@ -18,6 +18,13 @@ on:
       - "next.config.mjs"
       - ".github/workflows/test-web.yml"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   web:
     runs-on: ubuntu-latest
