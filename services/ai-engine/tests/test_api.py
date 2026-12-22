@@ -2387,7 +2387,7 @@ def test_library_exam_rejects_questions_that_only_cover_one_lecture(client, monk
     }]}))
     response = client.post("/api/v1/library/exam", json={"question_count": 1})
     assert response.status_code == 502
-    assert "failed exam validation" in response.json()["detail"]
+    assert "library exam validation" in response.json()["detail"]
 
 
 def test_library_exam_rejects_unknown_evidence_and_invalid_limits(client, monkeypatch):
