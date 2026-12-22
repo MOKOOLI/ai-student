@@ -2338,6 +2338,77 @@ def test_library_study_calendar_handles_empty_plan_and_validates_limits(client, 
 
 
 
+
+def test_library_practice_stages_hints_feedback_and_solution_after_attempt(client, monkeypatch):
+    job_ids = ["7" * 32, "8" * 32]
+    for job_id, timestamp, content in [
+        (job_ids[0], 14.0, "CAR T cells are engineered to recognize a target antigen."),
+        (job_ids[1], 28.0, "Target recognition can activate the engineered T cell response."),
+    ]:
+        folder = main.JOB_DIR / job_id
+        folder.mkdir(parents=True)
+        (folder / "source.mp4").write_bytes(b"video")
+        (folder / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": timestamp, "text": content}]
+        }), encoding="utf-8")
+
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    responses = iter(["Start by identifying the target.", "Your step identifies the target; next connect recognition to activation.", "The source-supported sequence is recognition followed by activation."])
+    class FakeResponse:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps({"response": next(responses)}).encode("utf-8")
+    monkeypatch.setattr(main.urllib.request, "urlopen", lambda *args, **kwargs: FakeResponse())
+
+    start = client.post("/api/v1/library/practice", json={
+        "question": "Explain CAR T target recognition",
+        "max_lectures": 10,
+    })
+    assert start.status_code == 200
+    body = start.json()
+    assert body["stage"] == "awaiting_step"
+    assert "final answer" not in body["hint"].casefold()
+    assert {item["job_id"] for item in body["evidence"]} == set(job_ids)
+    assert body["cloud_processing"] is False
+
+    premature = client.post("/api/v1/library/practice/solution", json={"session_id": body["session_id"]})
+    assert premature.status_code == 409
+
+    step = client.post("/api/v1/library/practice/step", json={
+        "session_id": body["session_id"],
+        "learner_step": "The engineered cell recognizes its target antigen.",
+    })
+    assert step.status_code == 200
+    assert step.json()["step_count"] == 1
+    assert step.json()["can_reveal_solution"] is True
+
+    solution = client.post("/api/v1/library/practice/solution", json={"session_id": body["session_id"]})
+    assert solution.status_code == 200
+    assert solution.json()["stage"] == "solution_revealed"
+    assert "recognition followed by activation" in solution.json()["solution"]
+    assert solution.json()["evidence"][0]["evidence_id"].startswith("P")
+
+
+def test_library_practice_requires_source_evidence_and_valid_session(client, monkeypatch):
+    folder = main.JOB_DIR / ("6" * 32)
+    folder.mkdir(parents=True)
+    (folder / "source.mp4").write_bytes(b"video")
+    (folder / "transcript.json").write_text(json.dumps({
+        "segments": [{"start": 2, "text": "Mitochondria support cellular respiration."}],
+    }), encoding="utf-8")
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "none")
+    missing = client.post("/api/v1/library/practice", json={"question": "What is photosynthesis?"})
+    assert missing.status_code == 409
+    assert client.post("/api/v1/library/practice", json={"question": "the and is"}).status_code == 400
+    assert client.post("/api/v1/library/practice/step", json={
+        "session_id": "x" * 32, "learner_step": "A step"
+    }).status_code == 404
+    assert client.post("/api/v1/library/practice/solution", json={
+        "session_id": "x" * 32
+    }).status_code == 404
+
+
 def test_library_tutor_retrieves_across_lectures_and_preserves_source_ids(client, monkeypatch):
     first_id = "1" * 32
     second_id = "2" * 32
