@@ -3192,6 +3192,8 @@ def get_library_adaptive_study_plan(
                 continue
             source_jobs = []
             for evidence_id in evidence_ids:
+                if not isinstance(evidence_id, str):
+                    continue
                 evidence_item = evidence_by_id.get(evidence_id)
                 if isinstance(evidence_item, dict):
                     source_job = str(evidence_item.get("job_id", ""))
