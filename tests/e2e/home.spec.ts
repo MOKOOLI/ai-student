@@ -100,3 +100,50 @@ test("guided practice keeps the worked solution gated until an intermediate atte
     page.getByText("The source-supported sequence is target recognition followed by T-cell activation."),
   ).toBeVisible();
 });
+
+test("primary navigation is reachable by keyboard", async ({ page }) => {
+  await page.goto("/");
+
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "AI Student home" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Workspace" })).toBeFocused();
+});
+
+test("workspace has no horizontal overflow at common mobile and tablet widths", async ({ page }) => {
+  for (const width of [390, 430, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1, name: /Turn every lecture into lasting knowledge/i })).toBeVisible();
+
+    const diagnostics = await page.evaluate(() => {
+      const offenders = Array.from(document.querySelectorAll("body *"))
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          const style = window.getComputedStyle(element);
+          return {
+            tag: element.tagName,
+            className: typeof element.className === "string" ? element.className : "",
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+            overflowX: style.overflowX,
+          };
+        })
+        .filter((item) => item.right > window.innerWidth + 1 || item.left < -1)
+        .sort((a, b) => b.right - a.right)
+        .slice(0, 12);
+      return {
+        viewport: document.documentElement.clientWidth,
+        content: document.documentElement.scrollWidth,
+        offenders,
+      };
+    });
+    expect(
+      diagnostics.content,
+      `horizontal overflow at ${width}px: ${JSON.stringify(diagnostics.offenders)}`,
+    ).toBeLessThanOrEqual(diagnostics.viewport);
+  }
+});
