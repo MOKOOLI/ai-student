@@ -104,7 +104,7 @@ Next.js App Router frontend:
 - Research-library retrieval uses local BM25 lexical ranking, not semantic embeddings; related concepts without shared words may not match. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
 ## Run locally
 
-Requirements: Windows 11, Python 3.11+, Node.js 20+, and FFmpeg available on PATH.
+Requirements: Windows 11, Python 3.11+, Node.js 22+ (CI validated on Node.js 24), and FFmpeg available on PATH.
 
 ### 1. Start the AI engine
 
