@@ -61,6 +61,7 @@ Next.js App Router frontend:
 - Cross-paper evidence matrix: align independently extracted evidence snippets by study field across 2–10 PDFs, retaining each document and page reference without pooling effects or synthesizing conclusions
 - Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
 - Cross-source Research Knowledge Graph (`GET /api/v1/research-knowledge-graph`) combining lecture and PDF page-level terms with separate source provenance, exact-label matches, and source-unit-only co-mention edges
+- `GET /api/v1/study-plan/calendar.ics?days=7&minutes_per_day=30&max_jobs=50` — export the learner-wide local study plan as an RFC 5545 calendar file. Events are all-day placeholders (no timezone or start time is inferred), include estimated effort and source IDs, and remain tentative/transparent.
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
 
 ## Local Office document API

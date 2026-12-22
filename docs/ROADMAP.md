@@ -29,6 +29,7 @@ The product vision includes 12 modules. Delivery is incremental; a module is not
 ## Milestone 4 — Active learning
 - [x] Multi-turn Personal Tutor with keyword-retrieved source-grounded dialogue and optional local Ollama (local end-to-end run pending)
 - [x] Transparent adaptive 7-day study planner using due reviews and recorded quiz mistakes (local end-to-end run pending)
+- [x] Export learner-wide study tasks to a source-traceable ICS calendar (all-day placeholders; exact times remain user-controlled)
 - [ ] AI Examiner with semantically generated quizzes, explanations and adaptive feedback
 - [x] Deterministic, source-grounded multiple-choice quiz engine with local answer checking
 - [x] Source-grounded extractive flashcards with evidence and timestamps
