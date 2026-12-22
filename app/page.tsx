@@ -46,6 +46,10 @@ type AIExamResult = { is_correct: boolean; correct_answer: string; explanation: 
 type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
 type TutorEvidence = { evidence_id: string; source: string; source_type?: string; timestamp_seconds: number; text: string; frame?: string | null; document_id?: string; filename?: string; page_number?: number; section?: string | null };
 type LibraryTutorEvidence = { evidence_id: string; job_id: string; source: string; timestamp_seconds: number; text: string; matched_terms: string[] };
+type LibraryExamQuestion = { question_id: string; question: string; options: string[]; evidence_ids: string[] };
+type LibraryExam = { session_id: string; difficulty: string; question_count: number; lecture_count: number; lecture_ids: string[]; questions: LibraryExamQuestion[]; model: string; limitation: string };
+type LibraryExamResult = { is_correct: boolean; correct_answer: string; explanation: string; evidence: Array<{evidence_id:string;job_id:string;source:string;timestamp_seconds:number;text:string}> };
+
 type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
@@ -161,6 +165,12 @@ export default function Home() {
   const [libraryTutorMessages, setLibraryTutorMessages] = useState<TutorMessage[]>([]);
   const [libraryTutorEvidence, setLibraryTutorEvidence] = useState<LibraryTutorEvidence[]>([]);
   const [libraryTutorScope, setLibraryTutorScope] = useState<{processed_lecture_count:number;available_lecture_count:number;skipped_lecture_count:number} | null>(null);
+  const [libraryExam, setLibraryExam] = useState<LibraryExam | null>(null);
+  const [libraryExamDifficulty, setLibraryExamDifficulty] = useState("medium");
+  const [libraryExamCount, setLibraryExamCount] = useState(5);
+  const [libraryExamSelections, setLibraryExamSelections] = useState<Record<string, number>>({});
+  const [libraryExamResults, setLibraryExamResults] = useState<Record<string, LibraryExamResult>>({});
+
   const [includeResearchInTutor, setIncludeResearchInTutor] = useState(false);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
@@ -864,6 +874,46 @@ export default function Home() {
     }
   }
 
+  async function generateLibraryExam() {
+    setBusy("library-exam");
+    setError("");
+    setLibraryExam(null);
+    setLibraryExamSelections({});
+    setLibraryExamResults({});
+    try {
+      const response = await fetch(API + "/api/v1/library/exam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question_count: libraryExamCount, difficulty: libraryExamDifficulty, max_lectures: 30 }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as LibraryExam;
+      setLibraryExam(data);
+      setNotice("Created a cross-lecture exam using " + data.lecture_count + " local lectures.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate the library-wide exam. Check local Ollama and processed lectures.");
+    } finally { setBusy(""); }
+  }
+
+  async function submitLibraryExamAnswer(question: LibraryExamQuestion) {
+    if (!libraryExam || libraryExamSelections[question.question_id] === undefined) return;
+    setBusy("library-exam-" + question.question_id);
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/exam/attempts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: libraryExam.session_id, question_id: question.question_id, selected_option_index: libraryExamSelections[question.question_id] }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json() as LibraryExamResult;
+      setLibraryExamResults((current) => ({ ...current, [question.question_id]: data }));
+      setNotice(data.is_correct ? "Correct — supported by the selected lecture sources." : "Answer checked. Review the explanation and cited lecture moments.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not submit this library exam answer.");
+    } finally { setBusy(""); }
+  }
+
   async function askLecture(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !askQuestion.trim()) return;
@@ -1289,6 +1339,35 @@ export default function Home() {
             <p>AI-generated from transcript/OCR evidence. Check all citations and scientific claims against the original lecture.</p>
           </div>}
         </div>}
+        <section className="panel library-exam-panel">
+          <div className="timeline-head">
+            <div><h3>Cross-Lecture AI Examiner</h3><p>Test connections and distinctions across multiple processed lectures. Answer keys remain hidden until each submission.</p></div>
+            <span className="step-label">LOCAL · SOURCE-LINKED</span>
+          </div>
+          <div className="lecture-search ai-exam-controls">
+            <label>Difficulty <select aria-label="Library exam difficulty" value={libraryExamDifficulty} onChange={(event) => setLibraryExamDifficulty(event.target.value)} disabled={!!busy}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
+            <label>Questions <select aria-label="Library exam question count" value={libraryExamCount} onChange={(event) => setLibraryExamCount(Number(event.target.value))} disabled={!!busy}>{[3,5,7,10].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
+            <button type="button" disabled={!!busy} onClick={generateLibraryExam}>{busy === "library-exam" ? "Building across lectures…" : libraryExam ? "Generate another exam" : "Generate cross-lecture exam"}</button>
+          </div>
+          <p className="search-footnote">Requires local Ollama and at least two processed lectures with transcript or slide text. The engine selects up to 30 recent lectures; questions are evidence-checked but not psychometrically validated.</p>
+          {libraryExam && <>
+            <div className="study-guide-toolbar"><span>{libraryExam.question_count} QUESTIONS · {libraryExam.lecture_count} LECTURES · {libraryExam.difficulty.toUpperCase()}</span><span>{libraryExam.model}</span></div>
+            {libraryExam.questions.map((question, index) => {
+              const result = libraryExamResults[question.question_id];
+              const selected = libraryExamSelections[question.question_id];
+              return <section className="quiz-question" key={question.question_id}>
+                <div className="quiz-question-heading"><span>LIBRARY QUESTION {String(index + 1).padStart(2, "0")}</span><small>{question.evidence_ids.join(" · ")}</small></div>
+                <h4>{question.question}</h4>
+                <div className="quiz-options">{question.options.map((option, optionIndex) => <button type="button" key={optionIndex} className={selected === optionIndex ? "quiz-option selected" : "quiz-option"} disabled={!!result || !!busy} aria-pressed={selected === optionIndex} onClick={() => setLibraryExamSelections((current) => ({ ...current, [question.question_id]: optionIndex }))}>{String.fromCharCode(65 + optionIndex)}. {option}</button>)}</div>
+                {result ? <div className={result.is_correct ? "quiz-feedback correct" : "quiz-feedback incorrect"}>
+                  <b>{result.is_correct ? "Correct" : "Correct answer: " + result.correct_answer}</b><p>{result.explanation}</p>
+                  {result.evidence.map((item) => <button type="button" key={item.evidence_id} disabled={job?.job_id !== item.job_id} onClick={() => seek(item.timestamp_seconds)}><small>{item.evidence_id} · Lecture {item.job_id.slice(0, 8)} · {item.source} · {timecode(item.timestamp_seconds)}{job?.job_id === item.job_id ? "" : " · open lecture to jump"}</small><p>{item.text}</p></button>)}
+                </div> : <button className="quiz-check-button" type="button" disabled={selected === undefined || !!busy} onClick={() => submitLibraryExamAnswer(question)}>{busy === "library-exam-" + question.question_id ? "Checking…" : "Submit answer"}</button>}
+              </section>;
+            })}
+            <p>{libraryExam.limitation}</p>
+          </>}
+        </section>
         <section className="panel library-tutor-panel">
           <div className="timeline-head">
             <div><h3>Library-wide Personal Tutor</h3><p>Ask one question across your recent processed lectures. Answers use local Ollama and show the exact lecture/time excerpts selected.</p></div>

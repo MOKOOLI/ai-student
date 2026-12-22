@@ -1615,6 +1615,10 @@ class ExamAttemptRequest(BaseModel):
     selected_option_index: int = Field(ge=0, le=3)
 
 
+class LibraryExamGenerateRequest(ExamGenerateRequest):
+    max_lectures: int = Field(default=30, ge=2, le=100)
+
+
 class TutorRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     session_id: str | None = Field(default=None, min_length=32, max_length=32)
@@ -2780,6 +2784,215 @@ def generate_ai_exam(job_id: str, payload: ExamGenerateRequest) -> dict[str, Any
         "model": model,
         "cloud_processing": False,
         "limitation": "Questions are locally AI-generated and schema/evidence-checked, but not psychometrically validated. Verify all content against the original lecture.",
+    }
+
+
+def _read_library_exam_sessions() -> list[dict[str, Any]]:
+    path = DATA_ROOT / "library_exam_sessions.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        if not isinstance(value, list):
+            raise ValueError("Library exam sessions must be a list.")
+        return value
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved library exam sessions are invalid.") from exc
+
+
+@app.post("/api/v1/library/exam")
+def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]:
+    """Generate one source-grounded exam spanning multiple recent local lectures."""
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+    selected = candidates[:payload.max_lectures]
+    evidence: list[dict[str, Any]] = []
+    included_lecture_ids: list[str] = []
+    skipped_lectures = 0
+
+    for folder in selected:
+        if len(evidence) >= 100:
+            break
+        try:
+            lecture_evidence = _exam_source_evidence(folder.name)
+        except HTTPException:
+            skipped_lectures += 1
+            continue
+        remaining_capacity = 100 - len(evidence)
+        selected_evidence = lecture_evidence[:min(8, remaining_capacity)]
+        if not selected_evidence:
+            continue
+        lecture_number = len(included_lecture_ids) + 1
+        included_lecture_ids.append(folder.name)
+        for item in selected_evidence:
+            evidence.append({
+                **item,
+                "evidence_id": f"L{lecture_number}-S{item['evidence_id'][1:]}",
+                "job_id": folder.name,
+            })
+    if len(included_lecture_ids) < 2 or len(evidence) < 4:
+        raise HTTPException(
+            status_code=409,
+            detail="At least two processed lectures with transcript or slide evidence are required for a library-wide exam.",
+        )
+    evidence = evidence[:100]
+    evidence_by_id = {item["evidence_id"]: item for item in evidence}
+    base_url, model = _local_ollama_config()
+    evidence_payload = [
+        {key: item[key] for key in ("evidence_id", "job_id", "source", "timestamp_seconds", "text")}
+        for item in evidence
+    ]
+    prompt = (
+        "Create a rigorous cross-lecture educational multiple-choice exam using ONLY the supplied "
+        "source excerpts. The excerpts come from multiple lectures: deliberately test connections "
+        "and comparisons only when the cited excerpts support them, and never blend conflicting "
+        "claims. Return ONLY valid JSON with this exact shape: "
+        '{"questions":[{"question":"...","options":["...","...","...","..."],'
+        '"correct_option_index":0,"explanation":"...","evidence_ids":["L1-S1"]}]}. '
+        "Produce exactly the requested number of questions. Each question must cite one or more "
+        "valid evidence IDs, with four distinct plausible choices and exactly one correct answer. "
+        "Never invent lecture IDs, evidence IDs, facts, or citations. If the excerpts do not support "
+        "a useful question, avoid that topic. "
+        f"Difficulty: {payload.difficulty}. Number of questions: {payload.question_count}.\n\n"
+        "SOURCE EXCERPTS:\n" + json.dumps(evidence_payload, ensure_ascii=False)
+    )
+    request = urllib.request.Request(
+        f"{base_url}/api/generate",
+        data=json.dumps({"model": model, "prompt": prompt, "stream": False,
+                         "format": "json", "options": {"temperature": 0.12}}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Local Ollama returned HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Could not reach local Ollama. Start Ollama and verify the configured model.") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Local Ollama returned an invalid response.") from exc
+
+    try:
+        generated = json.loads(str(result.get("response", "")))
+        raw_questions = generated.get("questions")
+        if not isinstance(raw_questions, list) or len(raw_questions) != payload.question_count:
+            raise ValueError("Question count mismatch.")
+        questions = []
+        for index, item in enumerate(raw_questions, start=1):
+            if not isinstance(item, dict):
+                raise ValueError("Question must be an object.")
+            question = str(item.get("question", "")).strip()
+            options = item.get("options")
+            correct_index = item.get("correct_option_index")
+            explanation = str(item.get("explanation", "")).strip()
+            evidence_ids = item.get("evidence_ids")
+            if (
+                not question or len(question) > 1000
+                or not isinstance(options, list) or len(options) != 4
+                or any(not isinstance(option, str) or not option.strip() or len(option) > 400 for option in options)
+                or len({option.strip().casefold() for option in options}) != 4
+                or not isinstance(correct_index, int) or isinstance(correct_index, bool) or not 0 <= correct_index < 4
+                or not explanation or len(explanation) > 1600
+                or not isinstance(evidence_ids, list) or not evidence_ids
+                or any(evidence_id not in evidence_by_id for evidence_id in evidence_ids)
+            ):
+                raise ValueError("Generated question failed schema or evidence validation.")
+            questions.append({
+                "question_id": f"library-exam-q{index}-{uuid.uuid4().hex[:8]}",
+                "question": question,
+                "options": [option.strip() for option in options],
+                "correct_option_index": correct_index,
+                "explanation": explanation,
+                "evidence_ids": list(dict.fromkeys(evidence_ids)),
+            })
+        cited_lecture_ids = {
+            evidence_by_id[evidence_id]["job_id"]
+            for question in questions
+            for evidence_id in question["evidence_ids"]
+        }
+        if len(cited_lecture_ids) < 2:
+            raise ValueError("The generated exam did not cite multiple lectures.")
+    except (json.JSONDecodeError, AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Local model output failed library exam validation. Try again.") from exc
+
+    covered_lecture_ids = [
+        lecture_id for lecture_id in included_lecture_ids
+        if lecture_id in cited_lecture_ids
+    ]
+    session_id = uuid.uuid4().hex
+    session = {
+        "session_id": session_id,
+        "difficulty": payload.difficulty,
+        "model": model,
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "questions": questions,
+        "evidence": evidence_by_id,
+        "lecture_ids": covered_lecture_ids,
+        "attempts": [],
+    }
+    sessions = _read_library_exam_sessions()
+    sessions.append(session)
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    (DATA_ROOT / "library_exam_sessions.json").write_text(
+        json.dumps(sessions[-100:], ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "status": "generated",
+        "session_id": session_id,
+        "difficulty": payload.difficulty,
+        "question_count": len(questions),
+        "lecture_count": len(covered_lecture_ids),
+        "lecture_ids": covered_lecture_ids,
+        "questions": [
+            {key: value for key, value in item.items() if key not in {"correct_option_index", "explanation"}}
+            for item in questions
+        ],
+        "provider": "ollama",
+        "model": model,
+        "cloud_processing": False,
+        "limitation": "Questions are locally AI-generated and evidence-checked, not psychometrically validated. Keyword-free exam generation relies on the selected excerpts; verify each answer against the cited lecture moments.",
+    }
+
+
+@app.post("/api/v1/library/exam/attempts")
+def submit_library_exam_attempt(payload: ExamAttemptRequest) -> dict[str, Any]:
+    """Grade a library exam answer and reveal its answer key only after submission."""
+    sessions = _read_library_exam_sessions()
+    session = next((item for item in sessions if item.get("session_id") == payload.session_id), None)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Library exam session was not found.")
+    question = next((item for item in session.get("questions", []) if item.get("question_id") == payload.question_id), None)
+    if question is None:
+        raise HTTPException(status_code=404, detail="Library exam question was not found.")
+    if payload.selected_option_index >= len(question.get("options", [])):
+        raise HTTPException(status_code=422, detail="Selected option is outside this question's choices.")
+    if any(item.get("question_id") == payload.question_id for item in session.get("attempts", [])):
+        raise HTTPException(status_code=409, detail="This library exam question has already been submitted.")
+    is_correct = payload.selected_option_index == question["correct_option_index"]
+    evidence = [session["evidence"][key] for key in question["evidence_ids"]]
+    attempt = {
+        "question_id": payload.question_id,
+        "selected_option_index": payload.selected_option_index,
+        "is_correct": is_correct,
+        "submitted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    session.setdefault("attempts", []).append(attempt)
+    (DATA_ROOT / "library_exam_sessions.json").write_text(
+        json.dumps(sessions[-100:], ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        **attempt,
+        "correct_option_index": question["correct_option_index"],
+        "correct_answer": question["options"][question["correct_option_index"]],
+        "explanation": question["explanation"],
+        "evidence": evidence,
+        "cloud_processing": False,
     }
 
 

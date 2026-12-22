@@ -64,6 +64,12 @@ Next.js App Router frontend:
 - `GET /api/v1/study-plan/calendar.ics?days=7&minutes_per_day=30&max_jobs=50` — export the learner-wide local study plan as an RFC 5545 calendar file. Events are all-day placeholders (no timezone or start time is inferred), include estimated effort and source IDs, and remain tentative/transparent.
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
 
+## Library-wide AI Examiner API
+
+- `POST /api/v1/library/exam` — generates an answer-key-hidden multiple-choice exam across at least two recent local lecture folders; each question must cite server-validated lecture evidence IDs. `max_lectures` is bounded to 2–100.
+- `POST /api/v1/library/exam/attempts` — grades one submitted answer, prevents duplicate submissions, and only then returns the correct answer and supporting lecture excerpts.
+- Sessions are stored locally in `library_exam_sessions.json`; requires the existing loopback-only Ollama configuration. No cloud AI is used. Questions are not psychometrically validated.
+
 ## Library-wide Personal Tutor API
 
 - `POST /api/v1/library/tutor` — ask a question across up to 100 recent local lecture folders using keyword-matched transcript/OCR excerpts; returns answer, evidence IDs, lecture IDs and timestamps. Requires an explicitly configured loopback-only Ollama model. The tutor refuses to generate an answer when no matching excerpts are found; retrieval may miss synonyms and is not semantic search.

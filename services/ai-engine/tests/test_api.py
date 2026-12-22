@@ -2310,3 +2310,96 @@ def test_library_tutor_validates_query_and_lecture_limit(client):
     assert client.post("/api/v1/library/tutor", json={"question": "the and is"}).status_code == 400
     assert client.post("/api/v1/library/tutor", json={"question": "cell", "max_lectures": 0}).status_code == 422
     assert client.post("/api/v1/library/tutor", json={"question": "cell", "max_lectures": 101}).status_code == 422
+
+
+
+def _library_exam_job(job_id, first_text, second_text):
+    folder = main.JOB_DIR / job_id
+    folder.mkdir(parents=True)
+    (folder / "source.mp4").write_bytes(b"video")
+    (folder / "transcript.json").write_text(json.dumps({
+        "segments": [
+            {"start": 3.0, "text": first_text},
+            {"start": 9.0, "text": second_text},
+        ],
+    }), encoding="utf-8")
+    return job_id
+
+
+def test_library_exam_spans_multiple_lectures_and_hides_answer_key(client, monkeypatch):
+    first_id = "a" * 32
+    second_id = "b" * 32
+    _library_exam_job(first_id, "CAR T cells recognize a target antigen.", "Engineered cells can attack selected target cells.")
+    _library_exam_job(second_id, "Hematopoietic stem cells support blood cell regeneration.", "Transplantation can restore hematopoiesis after conditioning.")
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "Which source-supported distinction separates these therapies?",
+        "options": ["Targeted immune recognition", "Blood cell regeneration", "Photosynthesis", "Neural conduction"],
+        "correct_option_index": 0,
+        "explanation": "The cited lecture describes CAR T target recognition.",
+        "evidence_ids": ["L1-S1", "L2-S1"],
+    }]}))
+    response = client.post("/api/v1/library/exam", json={"question_count": 1, "difficulty": "medium", "max_lectures": 10})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["lecture_count"] == 2
+    assert set(body["lecture_ids"]) == {first_id, second_id}
+    assert body["cloud_processing"] is False
+    question = body["questions"][0]
+    assert "correct_option_index" not in question
+    assert "explanation" not in question
+    assert question["evidence_ids"] == ["L1-S1", "L2-S1"]
+
+    result = client.post("/api/v1/library/exam/attempts", json={
+        "session_id": body["session_id"],
+        "question_id": question["question_id"],
+        "selected_option_index": 0,
+    })
+    assert result.status_code == 200
+    graded = result.json()
+    assert graded["is_correct"] is True
+    assert len(graded["evidence"]) == 2
+    assert {item["job_id"] for item in graded["evidence"]} == {first_id, second_id}
+    duplicate = client.post("/api/v1/library/exam/attempts", json={
+        "session_id": body["session_id"],
+        "question_id": question["question_id"],
+        "selected_option_index": 0,
+    })
+    assert duplicate.status_code == 409
+
+
+def test_library_exam_requires_two_evidence_bearing_lectures(client, monkeypatch):
+    _library_exam_job("c" * 32, "A lecture explains stem cells.", "Stem cells can self-renew.")
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "none")
+    response = client.post("/api/v1/library/exam", json={"question_count": 1})
+    assert response.status_code == 409
+    assert "At least two processed lectures" in response.json()["detail"]
+
+
+def test_library_exam_rejects_questions_that_only_cover_one_lecture(client, monkeypatch):
+    _library_exam_job("f" * 32, "CAR T cells recognize a target antigen.", "Engineered cells can attack selected target cells.")
+    _library_exam_job("1" * 32, "Stem cells support regeneration.", "Transplantation can restore hematopoiesis.")
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "What is one fact from the lecture?",
+        "options": ["A", "B", "C", "D"],
+        "correct_option_index": 0,
+        "explanation": "The excerpt supports this.",
+        "evidence_ids": ["L1-S1"],
+    }]}))
+    response = client.post("/api/v1/library/exam", json={"question_count": 1})
+    assert response.status_code == 502
+    assert "library exam validation" in response.json()["detail"]
+
+
+def test_library_exam_rejects_unknown_evidence_and_invalid_limits(client, monkeypatch):
+    _library_exam_job("d" * 32, "CAR T cells recognize a target antigen.", "Engineered cells can attack selected target cells.")
+    _library_exam_job("e" * 32, "Stem cells support regeneration.", "Transplantation can restore hematopoiesis.")
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "Unsupported question?",
+        "options": ["A", "B", "C", "D"],
+        "correct_option_index": 0,
+        "explanation": "No valid citation.",
+        "evidence_ids": ["NOT-REAL"],
+    }]}))
+    assert client.post("/api/v1/library/exam", json={"question_count": 1}).status_code == 502
+    assert client.post("/api/v1/library/exam", json={"question_count": 1, "max_lectures": 1}).status_code == 422
+    assert client.post("/api/v1/library/exam", json={"question_count": 11}).status_code == 422
