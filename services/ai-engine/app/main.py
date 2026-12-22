@@ -2384,7 +2384,7 @@ def export_learning_report(
     )
 
     def clean(value: Any) -> str:
-        return str(value if value is not None else "—").replace("|", "\\|").replace("\\r", " ").replace("\\n", " ")
+        return str(value if value is not None else "—").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
     lines = [
         "# AI Student — Learning Report",
@@ -2455,7 +2455,7 @@ def export_learning_report(
         "",
     ])
     return PlainTextResponse(
-        content="\\n".join(lines),
+        content="\n".join(lines),
         media_type="text/markdown",
         headers={"Content-Disposition": 'attachment; filename="ai-student-learning-report.md"'},
     )
