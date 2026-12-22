@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `d458379946ce587c7943d786bf438c232a3c4e2e`
+**Main commit at this snapshot:** `cc7d08cb4c0f5cfa45f404636c822bcf061f4678`
 
 ## Executive decision
 
@@ -22,17 +22,21 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | Main commit `d458379` passed Backend (126 tests), Web typecheck/build on Node 24 with `npm ci`, npm audit (0 vulnerabilities), pip-audit (0 known vulnerabilities with one documented unpatched exception ignored), and CodeQL analysis for JavaScript/TypeScript and Python | All four main-branch workflows completed successfully; Vercel is the only failing status check |
-| Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
-| Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
+| Main branch CI | Main commit `cc7d08cb4c0f5cfa45f404636c822bcf061f4678`: Windows AI Engine/API tests and readiness-doctor JSON validation passed; npm/pip audits passed with one documented medium Pillow exception; CodeQL Python and JavaScript/TypeScript passed. Frontend typecheck/build and Playwright smoke tests passed on the deployed frontend commit `680da105`. | GitHub Actions is green for backend, frontend, browser smoke and security checks; production deployment is READY for the current frontend build. |
+| Production | Vercel Production is READY at commit `680da105e50a2017186f5148690356159b8cb8a7`; alias `ai-student-liart.vercel.app` | Current frontend code is live. Main commit `cc7d08cb4c0f5cfa45f404636c822bcf061f4678` adds Windows diagnostics/docs and CI only; no frontend code changed after the deployed build. |
+| Windows runtime | Read-only `scripts/doctor.ps1` and `docs/LOCAL_READINESS.md` added; Windows CI validates script syntax/JSON and runs API tests | Windows runner validated; actual owner machine, FFmpeg media ingestion, CPU Whisper, Tesseract and Ollama still require a local smoke test |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
-| Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, no persisted checkout credentials, and weekly Dependabot | Improved; full threat review, concurrent writes, deletion/backup behavior and dependency audit still pending |
+| Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, CodeQL, npm audit, pip-audit and weekly Dependabot | Improved; one documented medium Pillow exception remains until upstream 13.1.0; full threat review, concurrent writes, deletion/backup behavior still pending |
 
 ## 99% readiness gates
 
 A release may be described as 99% ready only when every P0 gate below has passing evidence.
 
 ### P0 — Must pass before release
+
+- [x] Latest main AI Engine CI passed on Windows; PowerShell readiness doctor syntax and JSON output validated.
+- [x] Latest frontend production build, TypeScript check and deterministic `npm ci` passed on main frontend commit `680da105`.
+- [x] CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed; the single unfixed medium Pillow CVE is documented and narrowly excluded.
 
 - [ ] Latest `main` Backend CI passes.
 - [ ] Latest `main` Web typecheck and production build pass.
@@ -58,9 +62,13 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
 - [ ] Fresh install from a clean Windows account documented and repeated.
-- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
+- [x] Add a browser-level end-to-end test for the core learner loop; two Playwright Chromium smoke tests passed on PR #46 and the merged frontend commit.
 
-## Explicit security exception\n\n- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.\n\n## Known product limitations that must remain visible
+## Explicit security exception
+
+- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.
+
+## Known product limitations that must remain visible
 
 1. BM25 and keyword retrieval can miss synonyms and related wording; optional local semantic reranking is not a substitute for source verification.
 2. AI-generated questions, hints, feedback and worked solutions are schema/evidence checked but are not psychometrically validated or independently proven correct.
