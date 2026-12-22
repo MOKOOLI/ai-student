@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `d458379946ce587c7943d786bf438c232a3c4e2e`
+**Main commit:** `dfde603d34c106272bdcee32a8b572ba782ac0ea`
 
 ## Executive decision
 
@@ -22,7 +22,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | Main commit `d458379` passed Backend (126 tests), Web typecheck/build on Node 24 with `npm ci`, npm audit (0 vulnerabilities), pip-audit (0 known vulnerabilities with one documented unpatched exception ignored), and CodeQL analysis for JavaScript/TypeScript and Python | All four main-branch workflows completed successfully; Vercel is the only failing status check |
+| Main branch CI | Latest merged feature PRs passed Backend (126 tests), Web typecheck/build on Node 24 with `npm ci`, Playwright browser tests (3 passed), npm audit (0 vulnerabilities), pip-audit (no known vulnerabilities except one documented unpatched exception ignored), and CodeQL for JavaScript/TypeScript and Python. Windows readiness doctor output was validated after installing Python 3.11, Node 24 and backend test dependencies. | All relevant PR checks passed; main-branch reruns for the latest commit were in progress at this snapshot. Vercel is the only reported deployment check failure. |
 | Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
@@ -58,7 +58,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
 - [ ] Fresh install from a clean Windows account documented and repeated.
-- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
+- [x] Add Playwright browser smoke coverage for the home workspace, upload gating and guided-practice flow (3 tests passed with mocked API responses).\n- [ ] Add browser E2E against a real local backend/Ollama runtime; current guided-practice browser test uses mocked API responses.
 
 ## Explicit security exception\n\n- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.\n\n## Known product limitations that must remain visible
 
@@ -77,7 +77,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - pip-audit for base, development, optional ML and OCR Python requirements.
 - GitHub Dependency Review is not yet available because the repository Dependency Graph is disabled; the npm/pip audits provide the current vulnerability gate until that setting is enabled.
 
-## Current implementation milestones
+## Local readiness tooling\n\n- A read-only Windows diagnostic is available at `scripts/doctor.ps1`; usage is documented in [Local Readiness](LOCAL_READINESS.md). It checks Python/imports, Node/npm, FFmpeg, optional Tesseract/Ollama, local model availability and engine health. The script passed Windows GitHub Actions validation, but has not been run on the owner's device.\n\n## Current implementation milestones
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
