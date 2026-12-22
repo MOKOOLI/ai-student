@@ -3755,6 +3755,8 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
             if not path.is_file():
                 continue
             try:
+                if path.stat().st_size > 20 * 1024 * 1024:
+                    raise ValueError("Lecture evidence file exceeds the 20 MiB practice retrieval limit.")
                 stored = json.loads(path.read_text(encoding="utf-8"))
                 records = stored.get(collection, [])
                 if not isinstance(records, list):
@@ -3977,9 +3979,11 @@ def _run_practice_prompt(prompt: str) -> tuple[str, str]:
         raise HTTPException(status_code=503, detail="Local Ollama is unavailable. Start it and verify the configured model.") from exc
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=502, detail="Local Ollama returned an invalid response.") from exc
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="Local practice model returned an invalid response shape.")
     answer = str(result.get("response", "")).strip()
-    if not answer:
-        raise HTTPException(status_code=502, detail="Local practice model returned an empty response.")
+    if not answer or len(answer) > 12000:
+        raise HTTPException(status_code=502, detail="Local practice model returned an empty or oversized response.")
     return answer, model
 
 
