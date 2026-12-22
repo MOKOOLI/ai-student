@@ -731,6 +731,29 @@ export default function Home() {
     }
   }
 
+  async function exportLearningReport() {
+    setBusy("learning-report");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/learning-report?days=7&minutes_per_day=30&max_jobs=50&max_concepts=100`);
+      if (!response.ok) throw new Error(await readError(response));
+      const report = await response.blob();
+      const url = URL.createObjectURL(report);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ai-student-learning-report.md";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice("Your source-traceable learning report is ready.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not export the learning report.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function loadLibraryStudyPlan() {
     setBusy("library-study-plan");
     setError("");
@@ -1234,7 +1257,7 @@ export default function Home() {
             <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
           </> : <p className="search-footnote">This analyzes local saved progress only. Select Analyze my learning to aggregate signals across lectures.</p>}
           <div className="study-guide-output">
-            <div className="study-guide-toolbar"><span>LIBRARY-WIDE ADAPTIVE STUDY PLAN</span><button type="button" disabled={!!busy} onClick={loadLibraryStudyPlan}>{busy === "library-study-plan" ? "Building plan…" : libraryStudyPlan ? "Refresh 7-day plan" : "Build 7-day plan"}</button></div>
+            <div className="study-guide-toolbar"><span>LIBRARY-WIDE ADAPTIVE STUDY PLAN</span><button type="button" disabled={!!busy} onClick={loadLibraryStudyPlan}>{busy === "library-study-plan" ? "Building plan…" : libraryStudyPlan ? "Refresh 7-day plan" : "Build 7-day plan"}</button><button type="button" disabled={!!busy} onClick={exportLearningReport}>{busy === "learning-report" ? "Exporting…" : "Export learning report"}</button></div>
             {libraryStudyPlan ? <>
               <div className="plan-metrics">
                 <div><strong>{libraryStudyPlan.processed_lecture_count}/{libraryStudyPlan.available_lecture_count}</strong><small>Lectures included</small></div>
