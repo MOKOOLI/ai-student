@@ -15,12 +15,13 @@ on:
     paths:
       - "app/**"
       - "package.json"
+      - "package-lock.json"
       - "tsconfig.json"
       - "next.config.mjs"
       - ".github/workflows/test-web.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,25 +33,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: npm install
-      - name: Commit regenerated lockfile to this same-repository PR branch
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: refresh npm lockfile for patched PostCSS"
-            git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-            git push origin "HEAD:${GITHUB_HEAD_REF}"
-            git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          fi
+      - run: npm ci
       - run: npm run typecheck
       - run: npm run build
