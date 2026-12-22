@@ -2974,6 +2974,94 @@ def get_library_adaptive_study_plan(
     }
 
 
+@app.get("/api/v1/study-plan/calendar.ics")
+def export_library_study_calendar(
+    days: int = Query(7, ge=1, le=30),
+    minutes_per_day: int = Query(30, ge=10, le=240),
+    max_jobs: int = Query(50, ge=1, le=100),
+) -> PlainTextResponse:
+    """Export the local library study plan as all-day calendar placeholders."""
+    plan = get_library_adaptive_study_plan(
+        days=days,
+        minutes_per_day=minutes_per_day,
+        max_jobs=max_jobs,
+    )
+
+    def escape_ics(value: Any) -> str:
+        return (
+            str(value if value is not None else "")
+            .replace("\\", "\\\\")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\n", "\\n")
+            .replace(",", "\\,")
+            .replace(";", "\\;")
+        )
+
+    def fold_ics_line(line: str) -> str:
+        parts: list[str] = []
+        current = ""
+        for character in line:
+            candidate = current + character
+            if current and len(candidate.encode("utf-8")) > 73:
+                parts.append(current)
+                current = " " + character
+            else:
+                current = candidate
+        parts.append(current)
+        return "\r\n".join(parts)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//AI Student//Local Study Planner//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "X-WR-CALNAME:AI Student Study Plan",
+        "X-WR-CALDESC:Local study tasks; all-day placeholders without assigned start times.",
+    ]
+    event_count = 0
+    for day in plan["days"]:
+        start_date = datetime.fromisoformat(str(day["date"])).date()
+        start_value = start_date.strftime("%Y%m%d")
+        end_value = (start_date + timedelta(days=1)).strftime("%Y%m%d")
+        for task in day["tasks"]:
+            source_ids = ", ".join(str(item) for item in task.get("source_ids", []))
+            description = (
+                f"All-day placeholder: choose a start time manually. "
+                f"Estimated effort: {task['estimated_minutes']} minutes. "
+                f"Lecture ID: {task['job_id']}. Source IDs: {source_ids}. "
+                "This plan is heuristic and does not represent measured completion time."
+            )
+            lines.extend([
+                "BEGIN:VEVENT",
+                f"UID:{uuid.uuid4().hex}@ai-student.local",
+                f"DTSTAMP:{stamp}",
+                f"DTSTART;VALUE=DATE:{start_value}",
+                f"DTEND;VALUE=DATE:{end_value}",
+                f"SUMMARY:{escape_ics(task['title'])}",
+                f"DESCRIPTION:{escape_ics(description)}",
+                "STATUS:TENTATIVE",
+                "TRANSP:TRANSPARENT",
+                "END:VEVENT",
+            ])
+            event_count += 1
+    lines.extend([
+        f"X-AI-STUDENT-EVENT-COUNT:{event_count}",
+        f"X-AI-STUDENT-LECTURES-PROCESSED:{plan['processed_lecture_count']}",
+        "END:VCALENDAR",
+    ])
+    content = "\r\n".join(
+        part for line in lines for part in fold_ics_line(line).split("\r\n")
+    ) + "\r\n"
+    return PlainTextResponse(
+        content=content,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="ai-student-study-plan.ics"'},
+    )
+
+
 @app.get("/api/v1/videos/{job_id}/study-plan")
 def get_adaptive_study_plan(
     job_id: str,
