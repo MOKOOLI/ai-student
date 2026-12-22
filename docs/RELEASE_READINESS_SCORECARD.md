@@ -34,6 +34,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 ### P0 — Must pass before release
 
+- [x] Deterministic frontend dependency resolution: committed `package-lock.json`; `npm ci`, typecheck and production build passed on PR #38.
 - [ ] Latest `main` Backend CI passes.
 - [ ] Latest `main` Web typecheck and production build pass.
 - [ ] Exact latest `main` commit is deployed successfully; production health is checked.
