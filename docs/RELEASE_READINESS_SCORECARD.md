@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `9c7393db6e85a615eacbf36196dce7d807068680`
+**Main commit:** `13401654931024c40f29693dd683d6c738575cd1`
 
 ## Executive decision
 
@@ -22,11 +22,11 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | Backend run #313: 126 passed, 1 warning; web run #180 passed; Node 24 migration PR #25 passed both Backend and Web workflows on its head | Application code and updated CI action versions passed tests, typecheck and production build; main-branch runs for the post-merge commit were queued at snapshot |
+| Main branch CI | PR #27 head passed both Backend and Web workflows; the immediately preceding Backend run recorded 126 passed and the Web build/typecheck succeeded on Node 24 | Current CI uses checkout/setup-node/setup-python v7, read-only contents permissions, non-persisted checkout credentials, and cancellation of superseded runs |
 | Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
-| Security and recovery | Threat review, corrupt-store recovery, concurrent writes, deletion/backup behavior, dependency audit and file abuse tests | Partially covered; full release audit pending |
+| Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, no persisted checkout credentials, and weekly Dependabot | Improved; full threat review, concurrent writes, deletion/backup behavior and dependency audit still pending |
 
 ## 99% readiness gates
 
@@ -47,7 +47,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
 - [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
-- [ ] Dependency and static security checks have no unresolved high-severity findings.
+- [ ] Commit a reviewed npm lockfile and switch CI from `npm install` to `npm ci` for deterministic frontend dependency resolution.\n- [ ] Dependency and static security checks have no unresolved high-severity findings.
 
 ### P1 — Required for a high-confidence public release
 
@@ -57,7 +57,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Upload progress, cancellation, retry and recovery messaging reviewed.
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
-- [ ] Fresh install from a clean Windows account documented and repeated.
+- [ ] Fresh install from a clean Windows account documented and repeated.\n- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
 
 ## Known product limitations that must remain visible
 
@@ -71,7 +71,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
-- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)
+- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)\n- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
 
 ## Release policy
 
