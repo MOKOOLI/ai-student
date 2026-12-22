@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `13401654931024c40f29693dd683d6c738575cd1`
+**Main commit:** `5f13f22193e156fbc56328135b2066c0a039b9a6`
 
 ## Executive decision
 
@@ -22,7 +22,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | PR #27 head passed both Backend and Web workflows; the immediately preceding Backend run recorded 126 passed and the Web build/typecheck succeeded on Node 24 | Current CI uses checkout/setup-node/setup-python v7, read-only contents permissions, non-persisted checkout credentials, and cancellation of superseded runs |
+| Main branch CI | PR #27 head passed both Backend and Web workflows; the immediately preceding Backend run recorded 126 passed; Node 24 web typecheck/build and deterministic `npm ci` passed in PR #38 | Current CI uses checkout/setup-node/setup-python v7, read-only contents permissions, non-persisted checkout credentials, cancellation of superseded runs, and a committed npm lockfile |
 | Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
@@ -47,7 +47,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
 - [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
-- [ ] Commit a reviewed npm lockfile and switch CI from `npm install` to `npm ci` for deterministic frontend dependency resolution.\n- [ ] Dependency and static security checks have no unresolved high-severity findings.
+- [ ] Dependency and static security checks have no unresolved high-severity findings.
 
 ### P1 — Required for a high-confidence public release
 
@@ -71,7 +71,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
-- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)\n- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
+- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)\n- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)\n- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
 
 ## Release policy
 
