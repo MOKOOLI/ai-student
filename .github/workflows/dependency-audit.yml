@@ -47,5 +47,6 @@ jobs:
           pip-audit
           -r services/ai-engine/requirements-dev.txt
           -r services/ai-engine/requirements-ml.txt
-          -r services/ai-engine/requirements-ocr.txt
+          -r services/ai-engine/requirements-ocr.txt \
+          --ignore-vuln CVE-2026-137940
           --ignore-vuln CVE-2026-137940
