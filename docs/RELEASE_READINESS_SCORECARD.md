@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `b476825f645541df3de4c583c62f5cc1b052804f`
+**Main commit:** `d458379946ce587c7943d786bf438c232a3c4e2e`
 
 ## Executive decision
 
@@ -22,7 +22,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | PR #27 head passed both Backend and Web workflows; the immediately preceding Backend run recorded 126 passed; Node 24 web typecheck/build and deterministic `npm ci` passed in PR #38 | Current CI uses checkout/setup-node/setup-python v7, read-only contents permissions, non-persisted checkout credentials, cancellation of superseded runs, and a committed npm lockfile |
+| Main branch CI | Main commit `d458379` passed Backend (126 tests), Web typecheck/build on Node 24 with `npm ci`, npm audit (0 vulnerabilities), pip-audit (0 known vulnerabilities with one documented unpatched exception ignored), and CodeQL analysis for JavaScript/TypeScript and Python | All four main-branch workflows completed successfully; Vercel is the only failing status check |
 | Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
