@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.document_ingestion import DOCUMENTS_DIR, router as document_router
 
@@ -2358,6 +2359,106 @@ def get_learner_learning_analytics(
             "No mastery percentage or predicted learning outcome is calculated.",
         ],
     }
+
+
+@app.get("/api/v1/learning-report")
+def export_learning_report(
+    days: int = Query(7, ge=1, le=30),
+    minutes_per_day: int = Query(30, ge=10, le=240),
+    max_jobs: int = Query(50, ge=1, le=100),
+    max_concepts: int = Query(100, ge=5, le=120),
+) -> PlainTextResponse:
+    """Export a local, source-traceable learner report as Markdown."""
+    analytics = get_learner_learning_analytics(
+        max_jobs=max_jobs,
+        max_concepts=max_concepts,
+    )
+    diagnostics = get_learning_diagnostics(
+        max_jobs=max_jobs,
+        max_concepts=max_concepts,
+    )
+    plan = get_library_adaptive_study_plan(
+        days=days,
+        minutes_per_day=minutes_per_day,
+        max_jobs=max_jobs,
+    )
+
+    def clean(value: Any) -> str:
+        return str(value if value is not None else "—").replace("|", "\\|").replace("\\r", " ").replace("\\n", " ")
+
+    lines = [
+        "# AI Student — Learning Report",
+        "",
+        f"Generated (UTC): {datetime.now(timezone.utc).isoformat()}",
+        "",
+        "## Library overview",
+        "",
+        f"- Lectures processed: {analytics['processed_lecture_count']} / {analytics['available_lecture_count']}",
+        f"- Flashcards: {analytics['summary']['flashcards']}",
+        f"- Due reviews: {analytics['summary']['due_flashcards']}",
+        f"- Quiz attempts: {analytics['summary']['quiz_attempts']} ({analytics['summary']['incorrect_quiz_attempts']} incorrect)",
+        f"- AI Examiner attempts: {analytics['summary']['exam_attempts']} ({analytics['summary']['incorrect_exam_attempts']} incorrect)",
+        "",
+        "## Concept diagnostics",
+        "",
+        "| Concept | Signal | Activity sample | Source coverage | Quiz / exam errors | Due cards |",
+        "|---|---|---|---:|---:|---:|",
+    ]
+    for item in diagnostics["diagnostics"]:
+        evidence = item["evidence_counts"]
+        coverage = item["coverage"]
+        lines.append(
+            f"| {clean(item['label'])} | {clean(item['signal'])} | {clean(item['confidence'])} | "
+            f"{coverage['lecture_count']} lectures / {coverage['flashcard_count']} cards | "
+            f"{evidence['incorrect_quiz_attempts']} / {evidence['incorrect_ai_exam_attempts']} | "
+            f"{evidence['due_flashcards']} |"
+        )
+        lines.append(f"  - Interpretation: {clean(item['interpretation'])}")
+        lines.append(f"  - Recommended actions: {clean('; '.join(item['recommended_actions']))}")
+        lines.append(f"  - Source lecture IDs: {clean(', '.join(coverage['job_ids']))}")
+        lines.append("")
+
+    lines.extend([
+        "## Cross-lecture study plan",
+        "",
+        f"- Horizon: {plan['horizon_days']} days",
+        f"- Daily budget: {plan['minutes_per_day']} minutes across the entire library",
+        f"- Lectures included: {plan['processed_lecture_count']} / {plan['available_lecture_count']}",
+        f"- Scheduled tasks: {sum(plan['scheduled'].values())}",
+        "",
+    ])
+    for day in plan["days"]:
+        lines.append(f"### Day {day['day_number']} — {day['date']} ({day['estimated_minutes']}/{day['capacity_minutes']} min)")
+        if not day["tasks"]:
+            lines.append("- No tasks scheduled.")
+        for task in day["tasks"]:
+            lines.append(
+                f"- {clean(task['title'])}: {task['item_count']} items, {task['estimated_minutes']} min "
+                f"(lecture {clean(task['job_id'])}; IDs: {clean(', '.join(task['source_ids']))})"
+            )
+        lines.append("")
+
+    if plan["skipped_lectures"]:
+        lines.extend(["## Skipped lectures", ""])
+        for item in plan["skipped_lectures"]:
+            lines.append(f"- {clean(item['job_id'])}: {clean(item['detail'])}")
+        lines.append("")
+
+    limitations = list(dict.fromkeys(
+        analytics["limitations"] + diagnostics["limitations"] + plan["limitations"]
+    ))
+    lines.extend(["## Interpretation and limitations", ""])
+    lines.extend(f"- {clean(item)}" for item in limitations)
+    lines.extend([
+        "",
+        "This report is generated from saved local learning records. It does not calculate a mastery score or predict examination performance.",
+        "",
+    ])
+    return PlainTextResponse(
+        content="\\n".join(lines),
+        media_type="text/markdown",
+        headers={"Content-Disposition": 'attachment; filename="ai-student-learning-report.md"'},
+    )
 
 
 @app.get("/api/v1/learning-diagnostics")
