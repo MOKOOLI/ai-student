@@ -30,6 +30,8 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+      - name: Validate Windows readiness doctor syntax and JSON output
+        run: pwsh -NoProfile -File scripts/doctor.ps1 -Json
       - name: Install test dependencies
         working-directory: services/ai-engine
         run: |
