@@ -897,16 +897,6 @@ export default function Home() {
               <button type="button" disabled={!!busy} onClick={buildResearchKnowledgeGraph}>{busy === "research-knowledge-graph" ? "Mapping sources…" : researchKnowledgeGraph ? "Refresh graph" : "Build cross-source graph"}</button>
             </div>
             {researchKnowledgeGraph && <>
-              {learningDiagnostics && <div className="study-guide-output">
-              <div className="study-guide-toolbar"><span>LEARNING DIAGNOSTICS · {learningDiagnostics.diagnostic_count} CONCEPTS</span><span>Evidence-based · No mastery score</span></div>
-              {learningDiagnostics.diagnostics.length ? <div className="analytics-concept-list">{learningDiagnostics.diagnostics.map((item) => <article className="analytics-concept" key={item.concept_id}>
-                <div><b>{item.label}</b><small>{item.confidence.replaceAll("_", " ")} activity sample · {item.evidence_counts.quiz_attempts + item.evidence_counts.ai_exam_attempts} quiz/exam attempts · {item.evidence_counts.review_events} reviews</small></div>
-                <span className={item.signal === "repeated_retrieval_errors" || item.signal === "mixed_signals" ? "analytics-tag attention" : "analytics-tag"}>{item.signal.replaceAll("_", " ")}</span>
-                <p>{item.interpretation}</p>
-                <ul>{item.recommended_actions.map((action) => <li key={action}>{action}</li>)}</ul>
-              </article>)}</div> : <p className="search-empty">No concept-level evidence is available yet. Complete a quiz or flashcard review first.</p>}
-              <ul className="kg-limitations">{learningDiagnostics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
-            </div>}
             <div className="kg-metrics">
                 <span><b>{researchKnowledgeGraph.concept_count}</b> terms</span>
                 <span><b>{researchKnowledgeGraph.cross_source_concept_count}</b> shared across source types</span>
@@ -1197,6 +1187,16 @@ export default function Home() {
               <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
               <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts + learningAnalytics.summary.incorrect_exam_attempts}</strong><small>Incorrect answers</small></div>
             </div>
+              {learningDiagnostics && <div className="study-guide-output">
+              <div className="study-guide-toolbar"><span>LEARNING DIAGNOSTICS · {learningDiagnostics.diagnostic_count} CONCEPTS</span><span>Evidence-based · No mastery score</span></div>
+              {learningDiagnostics.diagnostics.length ? <div className="analytics-concept-list">{learningDiagnostics.diagnostics.map((item) => <article className="analytics-concept" key={item.concept_id}>
+                <div><b>{item.label}</b><small>{item.confidence.replaceAll("_", " ")} activity sample · {item.evidence_counts.quiz_attempts + item.evidence_counts.ai_exam_attempts} quiz/exam attempts · {item.evidence_counts.review_events} reviews</small></div>
+                <span className={item.signal === "repeated_retrieval_errors" || item.signal === "mixed_signals" ? "analytics-tag attention" : "analytics-tag"}>{item.signal.replaceAll("_", " ")}</span>
+                <p>{item.interpretation}</p>
+                <ul>{item.recommended_actions.map((action) => <li key={action}>{action}</li>)}</ul>
+              </article>)}</div> : <p className="search-empty">No concept-level evidence is available yet. Complete a quiz or flashcard review first.</p>}
+              <ul className="kg-limitations">{learningDiagnostics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </div>}
             <div className="kg-metrics">
               <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
               <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
