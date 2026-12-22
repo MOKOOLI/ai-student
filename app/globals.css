@@ -359,3 +359,20 @@ footer{border-top:1px solid var(--line);padding:22px 0 28px;display:flex;align-i
 .documents-notice{background:#eef7f0;color:#3d7656}
 .documents-disclaimer{margin:18px 2px;color:#8a9b92;font-size:10px;line-height:1.7}
 @media(max-width:620px){.documents-page{width:calc(100% - 24px);padding-top:22px}.documents-panel{padding:15px}.documents-upload,.documents-search{align-items:stretch;flex-direction:column}.documents-upload button,.documents-search button{width:100%}.documents-file{gap:8px;padding:10px}.documents-file>span:last-child{display:none}}
+
+
+.practice-panel{margin-top:16px;padding:22px}
+.practice-stage,.practice-attempt,.practice-solution{margin-top:13px;padding:14px;border:1px solid #e2ece8;border-radius:10px;background:#fbfdfc}
+.practice-stage span,.practice-attempt b,.practice-solution b{display:block;color:#5f8b7b;font-size:8px;font-weight:800;letter-spacing:.12em}
+.practice-stage p,.practice-attempt p,.practice-solution p{margin:6px 0 12px;color:#3d5750;font-size:11px;line-height:1.75;white-space:pre-wrap}
+.practice-stage p:last-child,.practice-attempt p:last-child,.practice-solution p:last-child{margin-bottom:0}
+.practice-step-form{display:grid;gap:9px;margin-top:14px}
+.practice-step-form label{color:#52766a;font-size:10px;font-weight:800}
+.practice-step-form textarea{width:100%;resize:vertical;border:1px solid #dfeae5;border-radius:8px;padding:12px;background:#fbfdfb;color:var(--ink);font:inherit;font-size:11px;line-height:1.6;outline:none}
+.practice-step-form textarea:focus{border-color:var(--teal);box-shadow:0 0 0 3px #138b8212}
+.practice-actions{display:flex;gap:9px;flex-wrap:wrap}
+.practice-actions button{border:0;border-radius:8px;background:var(--teal);color:#fff;padding:10px 14px;font-size:10px;font-weight:800}
+.practice-actions .practice-secondary{border:1px solid #cfe1d9;background:#edf6f1;color:#376b58}
+.practice-actions button:disabled{opacity:.45;cursor:not-allowed}
+.practice-step-form small{color:#879994;font-size:9px;line-height:1.5}
+@media(max-width:620px){.practice-panel{padding:16px}.practice-actions{flex-direction:column}.practice-actions button{width:100%}}
