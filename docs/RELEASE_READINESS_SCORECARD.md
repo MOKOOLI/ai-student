@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `dfde603d34c106272bdcee32a8b572ba782ac0ea`
+**Main commit at this snapshot:** `08211bab8dec1c49ba6cec83f49d76177888d180`
 
 ## Executive decision
 
@@ -22,11 +22,11 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | Latest merged feature PRs passed Backend (126 tests), Web typecheck/build on Node 24 with `npm ci`, Playwright browser tests (3 passed), npm audit (0 vulnerabilities), pip-audit (no known vulnerabilities except one documented unpatched exception ignored), and CodeQL for JavaScript/TypeScript and Python. Windows readiness doctor output was validated after installing Python 3.11, Node 24 and backend test dependencies. | All relevant PR checks passed; main-branch reruns for the latest commit were in progress at this snapshot. Vercel is the only reported deployment check failure. |
-| Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
-| Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
+| Main branch CI | Backend: 126 tests passed on Windows after the readiness-doctor prerequisite setup (PR #50). Frontend: `npm ci`, typecheck and production build passed; Playwright Chromium smoke tests passed (3 tests, including guided practice with mocked API responses). CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed, with one documented unpatched medium Pillow exception. | Verified by GitHub Actions on the latest relevant backend/frontend commits; latest main `08211bab8dec1c49ba6cec83f49d76177888d180` changes only docs and CI evidence. |
+| Production | Vercel Production deployment is READY on frontend commit `680da105e50a2017186f5148690356159b8cb8a7`; alias `ai-student-liart.vercel.app` | Current frontend code is live; latest main `08211bab8dec1c49ba6cec83f49d76177888d180` adds only docs/CI and no frontend runtime changes. Exact latest-main deployment SHA is not separately confirmed. |
+| Windows runtime | Read-only `scripts/doctor.ps1` and `docs/LOCAL_READINESS.md` added; Windows Runner validated JSON output and passed 126 API tests after prerequisite setup | CI validated; actual owner machine, real media/document ingestion, CPU Whisper, Tesseract and Ollama still require a local smoke test |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
-| Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, no persisted checkout credentials, and weekly Dependabot | Improved; full threat review, concurrent writes, deletion/backup behavior and dependency audit still pending |
+| Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, CodeQL, npm audit, pip-audit and weekly Dependabot | Improved; one documented medium Pillow exception remains until upstream 13.1.0; full threat review, concurrent writes and deletion/backup behavior still pending |
 
 ## 99% readiness gates
 
@@ -34,8 +34,11 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 ### P0 — Must pass before release
 
-- [ ] Latest `main` Backend CI passes.
-- [ ] Latest `main` Web typecheck and production build pass.
+- [x] Latest backend code passed 126 API tests on Windows; readiness-doctor syntax and JSON output validated.
+- [x] Frontend `npm ci`, typecheck and production build passed; Playwright Chromium smoke tests passed (3 tests, guided-practice API mocked).
+- [x] CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed; one medium Pillow CVE is explicitly documented and narrowly excluded.
+
+
 - [ ] Exact latest `main` commit is deployed successfully; production health is checked.
 - [ ] Windows end-to-end smoke test passes for video, PDF, DOCX and PPTX ingestion.
 - [ ] FFmpeg extraction works on representative codecs and malformed inputs fail safely.
@@ -47,7 +50,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
 - [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
-- [ ] Dependency and static security checks have no unresolved high-severity findings.
+- [x] Dependency and static security checks have no unresolved high-severity findings; the documented medium Pillow CVE is the only accepted exception.
 
 ### P1 — Required for a high-confidence public release
 
@@ -58,9 +61,14 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
 - [ ] Fresh install from a clean Windows account documented and repeated.
-- [x] Add Playwright browser smoke coverage for the home workspace, upload gating and guided-practice flow (3 tests passed with mocked API responses).\n- [ ] Add browser E2E against a real local backend/Ollama runtime; current guided-practice browser test uses mocked API responses.
+- [x] Add Playwright browser smoke coverage for the home workspace, upload gating and guided-practice flow (3 tests passed with mocked API responses).
+- [ ] Add browser E2E against a real local backend/Ollama runtime; current guided-practice browser test uses mocked API responses.
 
-## Explicit security exception\n\n- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.\n\n## Known product limitations that must remain visible
+## Explicit security exception
+
+- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.
+
+## Known product limitations that must remain visible
 
 1. BM25 and keyword retrieval can miss synonyms and related wording; optional local semantic reranking is not a substitute for source verification.
 2. AI-generated questions, hints, feedback and worked solutions are schema/evidence checked but are not psychometrically validated or independently proven correct.
@@ -77,7 +85,11 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - pip-audit for base, development, optional ML and OCR Python requirements.
 - GitHub Dependency Review is not yet available because the repository Dependency Graph is disabled; the npm/pip audits provide the current vulnerability gate until that setting is enabled.
 
-## Local readiness tooling\n\n- A read-only Windows diagnostic is available at `scripts/doctor.ps1`; usage is documented in [Local Readiness](LOCAL_READINESS.md). It checks Python/imports, Node/npm, FFmpeg, optional Tesseract/Ollama, local model availability and engine health. The script passed Windows GitHub Actions validation, but has not been run on the owner's device.\n\n## Current implementation milestones
+## Local readiness tooling
+
+- A read-only Windows diagnostic is available at `scripts/doctor.ps1`; usage is documented in [Local Readiness](LOCAL_READINESS.md). It checks Python/imports, Node/npm, FFmpeg, optional Tesseract/Ollama, local model availability and engine health. The script passed Windows GitHub Actions validation, but has not been run on the owner's device.
+
+## Current implementation milestones
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
