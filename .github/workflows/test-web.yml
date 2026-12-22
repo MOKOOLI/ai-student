@@ -15,6 +15,7 @@ on:
     paths:
       - "app/**"
       - "package.json"
+      - "package-lock.json"
       - "tsconfig.json"
       - "next.config.mjs"
       - ".github/workflows/test-web.yml"
