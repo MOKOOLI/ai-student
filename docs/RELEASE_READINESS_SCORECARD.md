@@ -48,7 +48,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
 - [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
-- [ ] Dependency and static security checks have no unresolved high-severity findings.
+- [x] Dependency and static security checks have no unresolved high-severity findings; the documented medium Pillow CVE is the only accepted exception.
 
 ### P1 — Required for a high-confidence public release
 
