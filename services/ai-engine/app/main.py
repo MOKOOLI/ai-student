@@ -2181,6 +2181,7 @@ def get_learner_learning_analytics(
     concepts: dict[str, dict[str, Any]] = {}
     processed_job_ids: list[str] = []
     review_events = due_flashcards = quiz_attempt_count = incorrect_attempt_count = 0
+    flashcard_count = exam_attempt_count = incorrect_exam_attempt_count = 0
     for folder in candidates[:max_jobs]:
         job_id = folder.name
         cards = generate_extractive_flashcards(job_id, limit=100).get("cards", [])
@@ -2207,11 +2208,18 @@ def get_learner_learning_analytics(
                 "label": label,
                 "job_ids": set(),
                 "ratings": {"again": 0, "hard": 0, "good": 0, "easy": 0},
+                "flashcard_count": 0,
+                "review_events": 0,
+                "last_reviewed_at": None,
                 "quiz_attempts": 0,
                 "incorrect_quiz_attempts": 0,
+                "exam_attempts": 0,
+                "incorrect_exam_attempts": 0,
                 "due_reviews": 0,
             })
             concept["job_ids"].add(job_id)
+            concept["flashcard_count"] += 1
+            flashcard_count += 1
 
         for card_id, state in reviews.items():
             if not isinstance(state, dict):
@@ -2224,6 +2232,10 @@ def get_learner_learning_analytics(
             concept = concepts.get(label.casefold())
             if concept is None:
                 continue
+            concept["review_events"] += 1
+            reviewed_at = state.get("last_reviewed_at")
+            if reviewed_at and (concept["last_reviewed_at"] is None or str(reviewed_at) > concept["last_reviewed_at"]):
+                concept["last_reviewed_at"] = str(reviewed_at)
             rating_names = {0: "again", 1: "hard", 2: "good", 3: "easy"}
             rating = state.get("last_rating")
             if rating in rating_names:
@@ -2253,25 +2265,75 @@ def get_learner_learning_analytics(
                 incorrect_attempt_count += 1
                 concept["incorrect_quiz_attempts"] += 1
 
+        exam_sessions = _read_exam_sessions(folder)
+        for session in exam_sessions:
+            if not isinstance(session, dict):
+                continue
+            question_by_id = {
+                str(question.get("question_id")): question
+                for question in session.get("questions", [])
+                if isinstance(question, dict)
+            }
+            evidence_by_id = session.get("evidence", {})
+            if not isinstance(evidence_by_id, dict):
+                evidence_by_id = {}
+            for attempt in session.get("attempts", []):
+                if not isinstance(attempt, dict):
+                    continue
+                exam_attempt_count += 1
+                if attempt.get("is_correct") is False:
+                    incorrect_exam_attempt_count += 1
+                question = question_by_id.get(str(attempt.get("question_id", "")), {})
+                evidence_ids = question.get("evidence_ids", []) if isinstance(question, dict) else []
+                evidence_text = " ".join(
+                    str(evidence_by_id.get(evidence_id, {}).get("text", ""))
+                    for evidence_id in evidence_ids
+                    if isinstance(evidence_by_id.get(evidence_id), dict)
+                ).casefold()
+                # Link an exam result to a flashcard concept only when its cited source
+                # excerpt explicitly contains that concept label; do not infer synonyms.
+                matched_labels = {
+                    str(card.get("answer", "")).strip().casefold()
+                    for card in cards
+                    if len(str(card.get("answer", "")).strip()) >= 4
+                    and str(card.get("answer", "")).strip().casefold() in evidence_text
+                }
+                for label in matched_labels:
+                    concept = concepts.get(label)
+                    if concept is None:
+                        continue
+                    concept["exam_attempts"] += 1
+                    if attempt.get("is_correct") is False:
+                        concept["incorrect_exam_attempts"] += 1
+
     ranked = sorted(
         concepts.values(),
-        key=lambda item: (-len(item["job_ids"]), -item["incorrect_quiz_attempts"], item["label"].casefold()),
+        key=lambda item: (-len(item["job_ids"]), -(item["incorrect_exam_attempts"] + item["incorrect_quiz_attempts"]), item["label"].casefold()),
     )[:max_concepts]
     output_concepts = []
     for item in ranked:
-        if item["incorrect_quiz_attempts"] >= 2:
+        if item["incorrect_exam_attempts"] >= 2:
+            signal = "repeated_exam_errors"
+        elif item["incorrect_quiz_attempts"] >= 2:
             signal = "repeated_quiz_errors"
         elif item["due_reviews"]:
             signal = "due_for_review"
         else:
             signal = "activity_observed"
         output_concepts.append({
+            "concept_id": hashlib.sha256(item["label"].casefold().encode("utf-8")).hexdigest()[:16],
             "label": item["label"],
             "lecture_count": len(item["job_ids"]),
             "job_ids": sorted(item["job_ids"]),
+            "flashcard_count": item["flashcard_count"],
+            "review_events": item["review_events"],
+            "last_reviewed_at": item["last_reviewed_at"],
             "ratings": item["ratings"],
             "quiz_attempts": item["quiz_attempts"],
             "incorrect_quiz_attempts": item["incorrect_quiz_attempts"],
+            "exam_attempts": item["exam_attempts"],
+            "incorrect_exam_attempts": item["incorrect_exam_attempts"],
+            "due_flashcards": item["due_reviews"],
             "signal": signal,
         })
     return {
@@ -2279,15 +2341,20 @@ def get_learner_learning_analytics(
         "processed_lecture_count": len(processed_job_ids),
         "available_lecture_count": len(candidates),
         "summary": {
+            "flashcards": flashcard_count,
             "review_events": review_events,
             "due_flashcards": due_flashcards,
             "quiz_attempts": quiz_attempt_count,
             "incorrect_quiz_attempts": incorrect_attempt_count,
+            "exam_attempts": exam_attempt_count,
+            "incorrect_exam_attempts": incorrect_exam_attempt_count,
         },
         "concepts": output_concepts,
+        "skipped_lectures": [],
         "cloud_processing": False,
         "limitations": [
             "These metrics describe observed study activity, not validated knowledge or retention.",
+            "AI Examiner attempts are linked to concepts only when cited source text explicitly contains the extracted flashcard label; synonyms and semantic equivalence are not inferred.",
             "No mastery percentage or predicted learning outcome is calculated.",
         ],
     }
@@ -2575,6 +2642,9 @@ def get_adaptive_study_plan(
         attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
         if not isinstance(reviews, dict) or not isinstance(attempts, list):
             raise ValueError("Saved learning progress has an invalid shape.")
+        exam_sessions = _read_exam_sessions(job_dir)
+        if not isinstance(exam_sessions, list):
+            raise ValueError("Saved AI exam sessions have an invalid shape.")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved learning progress is invalid.") from exc
 
@@ -2598,6 +2668,13 @@ def get_adaptive_study_plan(
         str(item.get("quiz_id"))
         for item in attempts
         if isinstance(item, dict) and item.get("is_correct") is False and item.get("quiz_id")
+    ))
+    failed_exam_ids = list(dict.fromkeys(
+        f"{session.get('session_id')}:{attempt.get('question_id')}"
+        for session in exam_sessions if isinstance(session, dict)
+        for attempt in session.get("attempts", []) if isinstance(attempt, dict)
+        and attempt.get("is_correct") is False and attempt.get("question_id")
+        and session.get("session_id")
     ))
     due_cards.sort(key=lambda card: (0 if card["card_id"] in reviewed_ids else 1, card["timestamp_seconds"]))
     new_cards.sort(key=lambda card: card["timestamp_seconds"])
@@ -2638,10 +2715,12 @@ def get_adaptive_study_plan(
 
     schedule("review_due", "Review due flashcards", due_cards, 2)
     schedule("retry_mistakes", "Retry missed quiz questions", failed_quiz_ids, 4)
+    schedule("retry_exam_mistakes", "Revisit missed AI exam questions", failed_exam_ids, 5)
     schedule("learn_new", "Learn new flashcards", new_cards, 2)
 
     scheduled_due = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "review_due")
     scheduled_retries = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "retry_mistakes")
+    scheduled_exam_retries = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "retry_exam_mistakes")
     scheduled_new = sum(task["item_count"] for day in daily for task in day["tasks"] if task["kind"] == "learn_new")
     return {
         "job_id": job_id,
@@ -2653,21 +2732,24 @@ def get_adaptive_study_plan(
             "due_flashcards": len(due_cards),
             "new_flashcards": len(new_cards),
             "missed_quiz_questions": len(failed_quiz_ids),
+            "missed_ai_exam_questions": len(failed_exam_ids),
         },
         "scheduled": {
             "due_flashcards": scheduled_due,
             "quiz_retries": scheduled_retries,
+            "ai_exam_retries": scheduled_exam_retries,
             "new_flashcards": scheduled_new,
         },
         "unscheduled": {
             "due_flashcards": len(due_cards) - scheduled_due,
             "quiz_retries": len(failed_quiz_ids) - scheduled_retries,
+            "ai_exam_retries": len(failed_exam_ids) - scheduled_exam_retries,
             "new_flashcards": len(new_cards) - scheduled_new,
         },
         "days": daily,
-        "planning_method": "due_reviews_then_missed_quizzes_then_new_cards",
+        "planning_method": "due_reviews_then_missed_quizzes_then_missed_ai_exam_questions_then_new_cards",
         "cloud_processing": False,
-        "limitation": "This transparent heuristic plan uses saved flashcard reviews and quiz attempts. It is not a validated mastery model and does not infer learning from passive video views.",
+        "limitation": "This transparent heuristic plan uses saved flashcard reviews, quiz attempts, and submitted AI exam mistakes. It is not a validated mastery model and does not infer learning from passive video views.",
     }
 
 

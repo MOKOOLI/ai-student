@@ -49,7 +49,7 @@ type KnowledgeNode = { id: string; label: string; mentions: number; sources: str
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
-type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; last_reviewed_at: string | null; signal: string };
+type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number; last_reviewed_at: string | null; signal: string };
 type ResearchKnowledgeGraph = {
   processed_lecture_count: number; processed_document_count: number; processed_office_document_count: number; available_office_document_count: number; concept_count: number;
   relationship_count: number; cross_source_concept_count: number;
@@ -72,12 +72,12 @@ type ResearchDocument = { recognized_sections?: number; document_id: string; fil
 type ResearchPage = { page_number: number; text: string; character_count: number; text_truncated: boolean; extraction_status: string };
 type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
 
-type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
+type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
 
 type StudyPlan = {
-  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number };
-  scheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
-  unscheduled: { due_flashcards: number; quiz_retries: number; new_flashcards: number };
+  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number; missed_ai_exam_questions: number };
+  scheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
+  unscheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
   days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
 };
 
@@ -1097,14 +1097,15 @@ export default function Home() {
             <p>Distractors are other terms extracted from the same lecture. This is a practice aid, not a validated examination.</p>
           </div>}
           <div className="study-guide-actions">
-            <div><b>Adaptive 7-day study plan</b><p>Prioritizes due flashcards, then missed quiz questions, then new material. Uses a 30-minute daily budget.</p></div>
+            <div><b>Adaptive 7-day study plan</b><p>Prioritizes due flashcards, missed quiz questions, missed AI exam questions, then new material. Uses a 30-minute daily budget.</p></div>
             <button type="button" disabled={!!busy || (!job.transcribed && !job.ocr_completed)} onClick={generateStudyPlan}>{busy === "study-plan" ? "Planning…" : "Build my study plan"}</button>
           </div>
           {studyPlan && <div className="study-guide-output plan-output">
             <div className="study-guide-toolbar"><span>YOUR NEXT 7 DAYS · LOCAL ONLY</span><span>30 MINUTES / DAY</span></div>
             <div className="plan-metrics">
               <div><strong>{studyPlan.progress.due_flashcards}</strong><small>Due reviews</small></div>
-              <div><strong>{studyPlan.progress.missed_quiz_questions}</strong><small>Missed questions</small></div>
+              <div><strong>{studyPlan.progress.missed_quiz_questions + studyPlan.progress.missed_ai_exam_questions}</strong><small>Missed questions</small></div>
+              <div><strong>{studyPlan.progress.missed_ai_exam_questions}</strong><small>AI exam errors</small></div>
               <div><strong>{studyPlan.progress.new_flashcards}</strong><small>New cards</small></div>
             </div>
             <div className="plan-days">{studyPlan.days.map((day) => <section className="plan-day" key={day.date}>
@@ -1115,8 +1116,8 @@ export default function Home() {
                 <b>{task.estimated_minutes}m</b>
               </div>) : <p className="plan-rest">No tasks scheduled. Use this as a catch-up or rest day.</p>}
             </section>)}</div>
-            {(studyPlan.unscheduled.due_flashcards + studyPlan.unscheduled.quiz_retries + studyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks exceed this week's available study time. They remain unscheduled rather than being squeezed into an overloaded day.</p>}
-            <p>This is a transparent heuristic plan, not a validated mastery prediction. It adapts only to saved review ratings and quiz attempts.</p>
+            {(studyPlan.unscheduled.due_flashcards + studyPlan.unscheduled.quiz_retries + studyPlan.unscheduled.ai_exam_retries + studyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks exceed this week's available study time. They remain unscheduled rather than being squeezed into an overloaded day.</p>}
+            <p>This is a transparent heuristic plan, not a validated mastery prediction. It adapts to saved review ratings, quiz attempts, and submitted AI exam mistakes.</p>
           </div>}
           {studyGuide && <div className="study-guide-output">
             <div className="study-guide-toolbar"><span>GENERATED WITH {studyGuideModel}</span><button type="button" onClick={downloadStudyGuide}>↓ Download .md</button></div>
@@ -1133,18 +1134,20 @@ export default function Home() {
             <div className="plan-metrics analytics-metrics">
               <div><strong>{learningAnalytics.processed_lecture_count}</strong><small>Lectures analyzed</small></div>
               <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
-              <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts}</strong><small>Incorrect attempts</small></div>
+              <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts + learningAnalytics.summary.incorrect_exam_attempts}</strong><small>Incorrect answers</small></div>
             </div>
+            <p className="search-footnote">These are observed activity counts, not a mastery score or a prediction of exam performance.</p>
             <div className="kg-metrics">
               <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
               <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
               <span><b>{learningAnalytics.summary.quiz_attempts}</b> quiz attempts</span>
+              <span><b>{learningAnalytics.summary.exam_attempts}</b> AI exam attempts</span>
               <span><b>{learningAnalytics.concepts.length}</b> concepts shown</span>
             </div>
             {learningAnalytics.concepts.length ? <div className="analytics-concept-list">{learningAnalytics.concepts.map((concept) => <article className="analytics-concept" key={concept.concept_id}>
               <div><b>{concept.label}</b><small>{concept.lecture_count} lecture{concept.lecture_count === 1 ? "" : "s"} · {concept.flashcard_count} cards · {concept.review_events} review records</small></div>
-              <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts}</strong><small>incorrect</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
-              <span className={concept.signal === "repeated_quiz_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
+              <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts + concept.incorrect_exam_attempts}</strong><small>incorrect</small><strong>{concept.exam_attempts}</strong><small>AI exam</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
+              <span className={concept.signal === "repeated_quiz_errors" || concept.signal === "repeated_exam_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
             </article>)}</div> : <p className="search-empty">No concept-level learning activity is available yet. Process lectures and complete reviews or quizzes first.</p>}
             {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
             <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
