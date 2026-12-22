@@ -36,5 +36,12 @@ jobs:
         with:
           node-version: 24
       - run: npm install
+      - name: Capture generated lockfile for reproducible dependency resolution
+        uses: actions/upload-artifact@v6
+        with:
+          name: generated-npm-lockfile
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 1
       - run: npm run typecheck
       - run: npm run build
