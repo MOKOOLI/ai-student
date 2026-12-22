@@ -44,9 +44,10 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Tesseract OCR works with installed language packs; OCR uncertainty is visible.
 - [ ] Ollama loopback-only mode works with the actual installed model; external URLs are rejected.
 - [ ] Guided practice, cross-lecture exams, grading, analytics and review planning complete one end-to-end learner loop.
-- [ ] No answer key is exposed before submission or before the practice solution gate.
-- [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
-- [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
+- [x] Answer keys remain hidden until exam submission; guided-practice solutions are gated until a learner attempt (covered by API tests).
+- [x] Source timestamps, lecture IDs and page provenance are preserved in tested lecture, PDF, DOCX/PPTX and cross-source retrieval outputs.
+- [x] Malformed/oversized exam session stores are rejected and duplicate exam submissions return a conflict (API tests).
+- [ ] Interrupted writes and concurrent session-store updates are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
 - [x] Dependency and static security checks have no unresolved high-severity findings; the documented medium Pillow CVE is the only accepted exception.
 
