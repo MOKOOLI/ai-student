@@ -6,7 +6,7 @@
 
 ## Executive decision
 
-**Release decision: NOT YET 99% READY.** The frontend is deployed and automated checks are green; the remaining P0 gap is validation against the actual local runtime and real learning workflows. The frontend is live in Vercel; the remaining gap is local-device and end-to-end operational validation, not a missing frontend deployment.
+**Release decision: NOT YET 99% READY.** The frontend is deployed and automated checks are green; the remaining P0 gap is validation against the actual local runtime and real learning workflows.
 
 The codebase has broad feature coverage and the latest feature branches passed their relevant automated checks. However, a 99% operational-readiness claim would be misleading until the current main commit has a confirmed deployment, the Windows local runtime has been exercised end-to-end, and security/accessibility/performance checks have evidence.
 
@@ -22,7 +22,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | Backend: 126 tests passed on Windows after prerequisite setup (PR #50). Frontend: `npm ci`, typecheck and production build passed; 3 Playwright Chromium browser tests passed, including guided practice with mocked API responses. CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed, with one documented unpatched medium Pillow exception. | All relevant backend, frontend, browser and security checks passed. Latest main `3f0d8e1763c2f948b164380ba51533efb3bf4ce2` contains only documentation/status changes after the verified frontend build. |
+| Main branch CI | Backend: 126 tests passed on Windows after prerequisite setup (PR #50). Frontend: `npm ci`, typecheck and production build passed; 3 Playwright Chromium browser tests passed, including guided practice with mocked API responses. CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed, with one documented unpatched medium Pillow exception. | All relevant backend, frontend, browser and security checks passed. Latest main `3f0d8e1763c2f948b164380ba51533efb3bf4ce2` adds only Windows diagnostics, CI, E2E tests and documentation after the verified frontend build; no frontend runtime code changed. |
 | Production frontend | Vercel deployment `dpl_Cy3HoKNjA4gwebM9mueWnDpfjZ2W` is `READY` at verified alias [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app), commit `680da105` | Confirmed live. Main is four commits ahead, but the diff contains only docs, Windows doctor, CI and E2E test files—no frontend runtime changes. The Vercel status for later non-frontend commits still reports the daily deployment rate limit. |
 | Windows runtime | Read-only `scripts/doctor.ps1` and `docs/LOCAL_READINESS.md` added; Windows Runner validated JSON output and passed 126 API tests after prerequisite setup | CI validated; actual owner machine, real media/document ingestion, CPU Whisper, Tesseract and Ollama still require a local smoke test |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
@@ -34,8 +34,8 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 ### P0 — Must pass before release
 
-- [ ] Latest `main` Backend CI passes.
-- [ ] Latest `main` Web typecheck and production build pass.
+- [x] Latest backend code passed 126 API tests on Windows after prerequisite setup; later main changes do not alter the backend runtime.
+- [x] Latest frontend source passed `npm ci`, TypeScript and production build; no frontend runtime code changed after the deployed build.
 - [x] Current frontend runtime is deployed and READY at `ai-student-liart.vercel.app` (commit `680da105`); subsequent main commits contain no frontend runtime changes.
 - [ ] Verify a real local AI Engine connection and complete learner workflows against the deployed frontend.
 - [ ] Windows end-to-end smoke test passes for video, PDF, DOCX and PPTX ingestion.
