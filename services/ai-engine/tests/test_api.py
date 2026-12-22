@@ -2241,8 +2241,9 @@ def test_library_study_calendar_exports_all_day_events_with_source_provenance(cl
     assert "DTEND;VALUE=DATE:20261224" in calendar
     assert "SUMMARY:Review due cards\\, part 1" in calendar
     assert "CAR\\; T mistakes" in calendar
-    assert "Lecture ID: " + "a" * 32 in calendar
-    assert "card-1\\, quiz-2" in calendar
+    unfolded = calendar.replace("\\r\\n ", "")
+    assert "Lecture ID: " + "a" * 32 in unfolded
+    assert "card-1\\, quiz-2" in unfolded
     assert "All-day placeholder" in calendar
     assert "X-AI-STUDENT-EVENT-COUNT:2" in calendar
     assert calendar.endswith("END:VCALENDAR\r\n")
