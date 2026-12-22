@@ -2360,6 +2360,88 @@ def get_learner_learning_analytics(
     }
 
 
+@app.get("/api/v1/learning-diagnostics")
+def get_learning_diagnostics(
+    max_jobs: int = Query(20, ge=1, le=100),
+    max_concepts: int = Query(60, ge=5, le=120),
+) -> dict[str, Any]:
+    """Describe evidence-backed learning signals without estimating mastery."""
+    analytics = get_learner_learning_analytics(max_jobs=max_jobs, max_concepts=max_concepts)
+    diagnostics = []
+    for concept in analytics["concepts"]:
+        quiz_attempts = int(concept["quiz_attempts"])
+        exam_attempts = int(concept["exam_attempts"])
+        incorrect_quiz = int(concept["incorrect_quiz_attempts"])
+        incorrect_exam = int(concept["incorrect_exam_attempts"])
+        review_events = int(concept["review_events"])
+        due_reviews = int(concept["due_flashcards"])
+        incorrect = incorrect_quiz + incorrect_exam
+        positive_reviews = int(concept["ratings"].get("good", 0)) + int(concept["ratings"].get("easy", 0))
+        observed = quiz_attempts + exam_attempts + review_events
+
+        if observed < 2:
+            confidence = "sparse"
+        elif observed < 5:
+            confidence = "limited"
+        else:
+            confidence = "broader_activity_sample"
+
+        if incorrect and positive_reviews:
+            signal = "mixed_signals"
+            interpretation = "Incorrect retrieval attempts and positive review ratings both appear in the saved activity. The records do not establish why they differ."
+            actions = ["Revisit the cited source moments", "Try a fresh source-grounded question", "Check whether the flashcard wording is clear"]
+        elif incorrect >= 2:
+            signal = "repeated_retrieval_errors"
+            interpretation = "Multiple incorrect quiz or AI exam attempts were recorded for this exact extracted label. This is an observed retrieval difficulty signal, not proof of a conceptual gap."
+            actions = ["Review the source evidence", "Retry missed questions after a short delay"]
+        elif due_reviews:
+            signal = "review_due"
+            interpretation = "One or more flashcards linked to this exact label are due for review."
+            actions = ["Complete the due flashcard reviews"]
+        elif observed < 2:
+            signal = "insufficient_evidence"
+            interpretation = "Too little saved activity exists to characterize this concept."
+            actions = ["Complete a source-grounded quiz or flashcard review"]
+        else:
+            signal = "activity_without_repeated_errors"
+            interpretation = "Study activity is recorded, but the available signals do not show repeated incorrect retrieval attempts."
+            actions = ["Continue spaced review", "Use a fresh question to check recall"]
+
+        diagnostics.append({
+            "concept_id": concept["concept_id"],
+            "label": concept["label"],
+            "signal": signal,
+            "confidence": confidence,
+            "evidence_counts": {
+                "quiz_attempts": quiz_attempts,
+                "incorrect_quiz_attempts": incorrect_quiz,
+                "ai_exam_attempts": exam_attempts,
+                "incorrect_ai_exam_attempts": incorrect_exam,
+                "review_events": review_events,
+                "due_flashcards": due_reviews,
+                "positive_review_ratings": positive_reviews,
+            },
+            "interpretation": interpretation,
+            "recommended_actions": actions,
+        })
+
+    return {
+        "scope": analytics["scope"],
+        "processed_lecture_count": analytics["processed_lecture_count"],
+        "available_lecture_count": analytics["available_lecture_count"],
+        "diagnostic_count": len(diagnostics),
+        "diagnostics": diagnostics,
+        "cloud_processing": False,
+        "limitations": [
+            "Confidence labels describe the amount of recorded activity, not statistical confidence or probability.",
+            "Incorrect answers may reflect recall, question wording, attention, or source-extraction errors; this endpoint cannot distinguish those causes.",
+            "Review ratings and quiz or exam attempts may disagree; mixed signals are shown rather than averaged into a score.",
+            "Concept links use the existing exact extracted-label matching rules; synonyms and scientific equivalence are not inferred.",
+            "No mastery score, diagnosis of ability, or prediction of exam performance is produced.",
+        ],
+    }
+
+
 @app.get("/api/v1/videos/{job_id}/quiz")
 def generate_lecture_quiz(job_id: str, limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
     """Build deterministic multiple-choice questions from source-grounded lecture cards."""
