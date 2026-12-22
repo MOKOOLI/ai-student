@@ -1,0 +1,32 @@
+name: Generate updated npm lockfile
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/refresh-lockfile.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Regenerate lockfile without running lifecycle scripts
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@v6
+        with:
+          name: refreshed-package-lock
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 1
