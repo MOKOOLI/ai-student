@@ -2911,9 +2911,20 @@ def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]
                 "explanation": explanation,
                 "evidence_ids": list(dict.fromkeys(evidence_ids)),
             })
+        cited_lecture_ids = {
+            evidence_by_id[evidence_id]["job_id"]
+            for question in questions
+            for evidence_id in question["evidence_ids"]
+        }
+        if len(cited_lecture_ids) < 2:
+            raise ValueError("The generated exam did not cite multiple lectures.")
     except (json.JSONDecodeError, AttributeError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="Local model output failed library exam validation. Try again.") from exc
 
+    covered_lecture_ids = [
+        lecture_id for lecture_id in included_lecture_ids
+        if lecture_id in cited_lecture_ids
+    ]
     session_id = uuid.uuid4().hex
     session = {
         "session_id": session_id,
@@ -2922,7 +2933,7 @@ def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]
         "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "questions": questions,
         "evidence": evidence_by_id,
-        "lecture_ids": included_lecture_ids,
+        "lecture_ids": covered_lecture_ids,
         "attempts": [],
     }
     sessions = _read_library_exam_sessions()
@@ -2936,8 +2947,8 @@ def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]
         "session_id": session_id,
         "difficulty": payload.difficulty,
         "question_count": len(questions),
-        "lecture_count": len(included_lecture_ids),
-        "lecture_ids": included_lecture_ids,
+        "lecture_count": len(covered_lecture_ids),
+        "lecture_ids": covered_lecture_ids,
         "questions": [
             {key: value for key, value in item.items() if key not in {"correct_option_index", "explanation"}}
             for item in questions
