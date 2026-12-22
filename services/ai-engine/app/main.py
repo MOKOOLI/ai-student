@@ -1621,6 +1621,12 @@ class TutorRequest(BaseModel):
     include_research: bool = False
 
 
+class LibraryTutorRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    session_id: str | None = Field(default=None, min_length=32, max_length=32)
+    max_lectures: int = Field(default=50, ge=1, le=100)
+
+
 def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
     cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
     unique_answers = sorted({str(card["answer"]).strip() for card in cards if str(card["answer"]).strip()}, key=str.casefold)
@@ -3363,6 +3369,161 @@ def local_llm_status() -> dict[str, Any]:
         "model": model,
         "message": "Configured for local Ollama. Availability is checked when a study guide is requested.",
         "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/library/tutor")
+def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
+    """Answer across the learner's local lecture library using selected source excerpts."""
+    import re
+
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be blank.")
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+        "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
+        "the", "this", "to", "was", "what", "when", "where", "which", "who",
+        "why", "with", "ی", "و", "از", "به", "در", "را", "که", "چی", "چه",
+        "چگونه", "چرا", "است", "هست", "برای", "این", "آن", "یک", "های",
+    }
+    tokens = [
+        token.casefold()
+        for token in re.findall(r"[^\W_]+", question, flags=re.UNICODE)
+        if len(token) > 1 and token.casefold() not in stop_words
+    ]
+    if not tokens:
+        raise HTTPException(status_code=400, detail="Please include a meaningful topic word.")
+
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+    selected = candidates[:payload.max_lectures]
+    evidence: list[dict[str, Any]] = []
+    skipped_lectures = 0
+
+    for folder in selected:
+        job_id = folder.name
+        for filename, collection, source_name in (
+            ("transcript.json", "segments", "speech transcript"),
+            ("ocr.json", "results", "slide OCR"),
+        ):
+            path = folder / filename
+            if not path.is_file():
+                continue
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                records = stored.get(collection, [])
+                if not isinstance(records, list):
+                    raise ValueError("Invalid evidence collection")
+                for record in records:
+                    if not isinstance(record, dict):
+                        continue
+                    content = str(record.get("text", "")).strip()
+                    matched = sorted({token for token in tokens if token in content.casefold()})
+                    if not matched:
+                        continue
+                    timestamp = float(record.get("start", record.get("timestamp_seconds", 0)) or 0)
+                    evidence.append({
+                        "evidence_id": f"L{len(evidence) + 1}",
+                        "job_id": job_id,
+                        "source": source_name,
+                        "timestamp_seconds": timestamp,
+                        "text": content[:1800],
+                        "matched_terms": matched,
+                    })
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                skipped_lectures += 1
+                continue
+
+    evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["job_id"], item["timestamp_seconds"]))
+    evidence = evidence[:16]
+    if not evidence:
+        raise HTTPException(
+            status_code=409,
+            detail="No matching evidence was found in the selected local lectures. No answer was generated.",
+        )
+
+    base_url, model = _local_ollama_config()
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    sessions_path = DATA_ROOT / "library_tutor_sessions.json"
+    try:
+        sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
+        if not isinstance(sessions, dict):
+            raise ValueError("Invalid library tutor session store")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved library tutor sessions are invalid.") from exc
+
+    session_id = payload.session_id or uuid.uuid4().hex
+    session = sessions.get(session_id, {"messages": []})
+    if not isinstance(session, dict) or not isinstance(session.get("messages", []), list):
+        raise HTTPException(status_code=500, detail="Saved library tutor session is invalid.")
+    history = session.get("messages", [])[-8:]
+    evidence_text = "\n".join(
+        f"[{item['evidence_id']} | lecture {item['job_id']} | {item['timestamp_seconds']:.1f}s | "
+        f"{item['source']} | matched: {', '.join(item['matched_terms'])}] {item['text']}"
+        for item in evidence
+    )
+    history_text = "\n".join(
+        f"{message.get('role', 'user')}: {str(message.get('content', ''))[:1200]}"
+        for message in history if isinstance(message, dict)
+    )
+    prompt = (
+        "You are a careful cross-lecture personal tutor. Answer the latest question using ONLY "
+        "the supplied excerpts and short conversation history. Sources may come from different "
+        "lectures; keep them distinct and never merge contradictory statements into one fact. "
+        "Do not use outside knowledge. If evidence is insufficient or conflicting, say so explicitly. "
+        "Explain clearly in the learner's language. Never invent lecture IDs, timestamps, quotations, "
+        "or citations. The application attaches evidence separately.\n\nCONVERSATION:\n"
+        + history_text + "\n\nLOCAL LECTURE EVIDENCE:\n" + evidence_text
+        + "\n\nLATEST QUESTION:\n" + question
+    )
+    request = urllib.request.Request(
+        f"{base_url}/api/generate",
+        data=json.dumps({"model": model, "prompt": prompt, "stream": False,
+                         "options": {"temperature": 0.1}}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Local Ollama returned HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Local Ollama is unavailable. Start it and verify the configured model.") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Local Ollama returned an invalid response.") from exc
+
+    answer = str(result.get("response", "")).strip()
+    if not answer:
+        raise HTTPException(status_code=502, detail="Local tutor model returned an empty answer.")
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    messages = history + [
+        {"role": "user", "content": question, "created_at": now},
+        {"role": "assistant", "content": answer, "created_at": now,
+         "evidence_ids": [item["evidence_id"] for item in evidence]},
+    ]
+    sessions[session_id] = {"messages": messages[-20:], "updated_at": now}
+    sessions_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "session_id": session_id,
+        "answer": answer,
+        "evidence": evidence,
+        "history": messages[-20:],
+        "model": model,
+        "provider": "ollama",
+        "processed_lecture_count": len(selected),
+        "available_lecture_count": len(candidates),
+        "skipped_lecture_count": skipped_lectures,
+        "cloud_processing": False,
+        "limitation": "Answers use keyword-retrieved transcript/OCR excerpts from recent local lectures. Retrieval can miss synonyms and relevant passages; verify important claims against each original lecture.",
     }
 
 

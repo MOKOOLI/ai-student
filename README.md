@@ -64,6 +64,10 @@ Next.js App Router frontend:
 - `GET /api/v1/study-plan/calendar.ics?days=7&minutes_per_day=30&max_jobs=50` — export the learner-wide local study plan as an RFC 5545 calendar file. Events are all-day placeholders (no timezone or start time is inferred), include estimated effort and source IDs, and remain tentative/transparent.
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
 
+## Library-wide Personal Tutor API
+
+- `POST /api/v1/library/tutor` — ask a question across up to 100 recent local lecture folders using keyword-matched transcript/OCR excerpts; returns answer, evidence IDs, lecture IDs and timestamps. Requires an explicitly configured loopback-only Ollama model. The tutor refuses to generate an answer when no matching excerpts are found; retrieval may miss synonyms and is not semantic search.
+
 ## Local Office document API
 
 - `POST /api/v1/documents` — upload a DOCX or PPTX for local text extraction.

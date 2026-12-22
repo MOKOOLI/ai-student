@@ -45,6 +45,7 @@ type AIExam = { session_id: string; difficulty: string; question_count: number; 
 type AIExamResult = { is_correct: boolean; correct_answer: string; explanation: string; evidence: Array<{evidence_id:string;source:string;timestamp_seconds:number;text:string;frame?:string}> };
 type TutorMessage = { role: "user" | "assistant"; content: string; created_at?: string; evidence_ids?: string[] };
 type TutorEvidence = { evidence_id: string; source: string; source_type?: string; timestamp_seconds: number; text: string; frame?: string | null; document_id?: string; filename?: string; page_number?: number; section?: string | null };
+type LibraryTutorEvidence = { evidence_id: string; job_id: string; source: string; timestamp_seconds: number; text: string; matched_terms: string[] };
 type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
@@ -155,6 +156,11 @@ export default function Home() {
   const [tutorSessionId, setTutorSessionId] = useState("");
   const [tutorMessages, setTutorMessages] = useState<TutorMessage[]>([]);
   const [tutorEvidence, setTutorEvidence] = useState<TutorEvidence[]>([]);
+  const [libraryTutorQuestion, setLibraryTutorQuestion] = useState("");
+  const [libraryTutorSessionId, setLibraryTutorSessionId] = useState("");
+  const [libraryTutorMessages, setLibraryTutorMessages] = useState<TutorMessage[]>([]);
+  const [libraryTutorEvidence, setLibraryTutorEvidence] = useState<LibraryTutorEvidence[]>([]);
+  const [libraryTutorScope, setLibraryTutorScope] = useState<{processed_lecture_count:number;available_lecture_count:number;skipped_lecture_count:number} | null>(null);
   const [includeResearchInTutor, setIncludeResearchInTutor] = useState(false);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
@@ -824,6 +830,40 @@ export default function Home() {
     }
   }
 
+  async function askLibraryTutor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!libraryTutorQuestion.trim()) return;
+    setBusy("library-tutor");
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/tutor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: libraryTutorQuestion.trim(),
+          session_id: libraryTutorSessionId || undefined,
+          max_lectures: 50,
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setLibraryTutorSessionId(data.session_id);
+      setLibraryTutorMessages(data.history || []);
+      setLibraryTutorEvidence(data.evidence || []);
+      setLibraryTutorScope({
+        processed_lecture_count: data.processed_lecture_count,
+        available_lecture_count: data.available_lecture_count,
+        skipped_lecture_count: data.skipped_lecture_count,
+      });
+      setLibraryTutorQuestion("");
+      setNotice("Answered locally using " + data.evidence.length + " excerpts from " + data.processed_lecture_count + " lectures.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Library Tutor could not answer.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askLecture(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !askQuestion.trim()) return;
@@ -1249,6 +1289,20 @@ export default function Home() {
             <p>AI-generated from transcript/OCR evidence. Check all citations and scientific claims against the original lecture.</p>
           </div>}
         </div>}
+        <section className="panel library-tutor-panel">
+          <div className="timeline-head">
+            <div><h3>Library-wide Personal Tutor</h3><p>Ask one question across your recent processed lectures. Answers use local Ollama and show the exact lecture/time excerpts selected.</p></div>
+            <span className="step-label">LOCAL MODEL</span>
+          </div>
+          <form className="lecture-search" onSubmit={askLibraryTutor}>
+            <input aria-label="Ask across my lectures" value={libraryTutorQuestion} onChange={(e) => setLibraryTutorQuestion(e.target.value)} placeholder="Compare a concept across my lectures…" maxLength={1000} />
+            <button type="submit" disabled={!libraryTutorQuestion.trim() || !!busy}>{busy === "library-tutor" ? "Searching locally…" : "Ask across lectures"}</button>
+          </form>
+          {libraryTutorScope && <p className="search-footnote">Searched {libraryTutorScope.processed_lecture_count}/{libraryTutorScope.available_lecture_count} recent lectures · {libraryTutorScope.skipped_lecture_count} unreadable source files skipped.</p>}
+          {libraryTutorMessages.length > 0 && <div className="tutor-messages">{libraryTutorMessages.map((message, index) => <article className={message.role === "user" ? "tutor-message user" : "tutor-message assistant"} key={index}><b>{message.role === "user" ? "YOU" : "LIBRARY TUTOR"}</b><p>{message.content}</p></article>)}</div>}
+          {libraryTutorEvidence.length > 0 && <div className="tutor-evidence"><b>LECTURE EVIDENCE · {libraryTutorEvidence.length} EXCERPTS</b>{libraryTutorEvidence.map((item) => <button type="button" key={item.evidence_id} disabled={job?.job_id !== item.job_id} onClick={() => seek(item.timestamp_seconds)}><span>{item.evidence_id} · Lecture {item.job_id.slice(0, 8)} · {timecode(item.timestamp_seconds)} · {item.source}{job?.job_id === item.job_id ? "" : " · open this lecture to jump"}</span><small>{item.text} · Matched: {item.matched_terms.join(", ")}</small></button>)}</div>}
+          <p className="search-footnote">Requires Ollama running locally. Retrieval is keyword-based and may miss synonyms or related wording; verify important claims against the original lectures. No cloud model is used.</p>
+        </section>
         <section className="panel learner-analytics-panel">
           <div className="timeline-head">
             <div><h3>My Learning Intelligence</h3><p>Observed review and quiz signals aggregated across your local lecture library.</p></div>
