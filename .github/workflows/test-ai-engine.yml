@@ -30,16 +30,23 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - name: Validate Windows readiness doctor syntax and JSON output
-        shell: pwsh
-        run: |
-          $report = ./scripts/doctor.ps1 -Json | ConvertFrom-Json
-          if ($report.checks.Count -lt 8) { throw 'Readiness doctor returned an incomplete report.' }
+      - name: Set up Node for local readiness checks
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Install test dependencies
         working-directory: services/ai-engine
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+      - name: Validate Windows readiness doctor output
+        shell: pwsh
+        run: |
+          $report = ./scripts/doctor.ps1 -Json | ConvertFrom-Json
+          if ($report.checks.Count -lt 8) { throw 'Readiness doctor returned an incomplete report.' }
+          if ($report.checks | Where-Object { $_.name -in @('Python 3.11+', 'Node.js 22+', 'npm') -and $_.status -ne 'pass' }) {
+            throw 'A required language runtime prerequisite failed in the CI environment.'
+          }
       - name: Run API tests
         working-directory: services/ai-engine
         run: python -m pytest -q
