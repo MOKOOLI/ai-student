@@ -71,7 +71,11 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
-- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)\n- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)\n- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
+- PR #22: https://github.com/MOKOOLI/ai-student/pull/22
+- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)
+- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)
+- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
+- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
 
 ## Release policy
 
