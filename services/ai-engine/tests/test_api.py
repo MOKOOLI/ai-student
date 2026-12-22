@@ -2375,6 +2375,21 @@ def test_library_exam_requires_two_evidence_bearing_lectures(client, monkeypatch
     assert "At least two processed lectures" in response.json()["detail"]
 
 
+def test_library_exam_rejects_questions_that_only_cover_one_lecture(client, monkeypatch):
+    _library_exam_job("f" * 32, "CAR T cells recognize a target antigen.", "Engineered cells can attack selected target cells.")
+    _library_exam_job("1" * 32, "Stem cells support regeneration.", "Transplantation can restore hematopoiesis.")
+    _fake_ollama(monkeypatch, json.dumps({"questions": [{
+        "question": "What is one fact from the lecture?",
+        "options": ["A", "B", "C", "D"],
+        "correct_option_index": 0,
+        "explanation": "The excerpt supports this.",
+        "evidence_ids": ["L1-S1"],
+    }]}))
+    response = client.post("/api/v1/library/exam", json={"question_count": 1})
+    assert response.status_code == 502
+    assert "failed exam validation" in response.json()["detail"]
+
+
 def test_library_exam_rejects_unknown_evidence_and_invalid_limits(client, monkeypatch):
     _library_exam_job("d" * 32, "CAR T cells recognize a target antigen.", "Engineered cells can attack selected target cells.")
     _library_exam_job("e" * 32, "Stem cells support regeneration.", "Transplantation can restore hematopoiesis.")
