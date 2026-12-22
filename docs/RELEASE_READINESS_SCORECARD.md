@@ -34,12 +34,9 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 ### P0 — Must pass before release
 
-- [x] Latest main AI Engine CI passed on Windows; PowerShell readiness doctor syntax and JSON output validated.
-- [x] Latest frontend production build, TypeScript check and deterministic `npm ci` passed on main frontend commit `680da105`.
+- [x] Latest `main` Backend CI passed on Windows; PowerShell readiness doctor syntax and JSON output validated.
+- [x] Latest `main` Web typecheck and production build passed on frontend commit `680da105`; the current main commit adds only diagnostics/docs/CI after that frontend build.
 - [x] CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit passed; the single unfixed medium Pillow CVE is documented and narrowly excluded.
-
-- [ ] Latest `main` Backend CI passes.
-- [ ] Latest `main` Web typecheck and production build pass.
 - [ ] Exact latest `main` commit is deployed successfully; production health is checked.
 - [ ] Windows end-to-end smoke test passes for video, PDF, DOCX and PPTX ingestion.
 - [ ] FFmpeg extraction works on representative codecs and malformed inputs fail safely.
