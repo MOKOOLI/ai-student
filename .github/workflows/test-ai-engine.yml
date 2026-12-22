@@ -31,7 +31,10 @@ jobs:
         with:
           python-version: "3.11"
       - name: Validate Windows readiness doctor syntax and JSON output
-        run: pwsh -NoProfile -File scripts/doctor.ps1 -Json
+        shell: pwsh
+        run: |
+          $report = ./scripts/doctor.ps1 -Json | ConvertFrom-Json
+          if ($report.checks.Count -lt 8) { throw 'Readiness doctor returned an incomplete report.' }
       - name: Install test dependencies
         working-directory: services/ai-engine
         run: |
