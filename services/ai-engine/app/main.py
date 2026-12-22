@@ -2412,6 +2412,13 @@ def get_learning_diagnostics(
             "label": concept["label"],
             "signal": signal,
             "confidence": confidence,
+            "coverage": {
+                "lecture_count": int(concept["lecture_count"]),
+                "flashcard_count": int(concept["flashcard_count"]),
+                "job_ids": list(concept["job_ids"]),
+                "last_reviewed_at": concept["last_reviewed_at"],
+                "review_rating_counts": dict(concept["ratings"]),
+            },
             "evidence_counts": {
                 "quiz_attempts": quiz_attempts,
                 "incorrect_quiz_attempts": incorrect_quiz,

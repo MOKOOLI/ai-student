@@ -74,7 +74,7 @@ type ResearchPage = { page_number: number; text: string; character_count: number
 type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
 
 type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
-type LearningDiagnostic = { concept_id: string; label: string; signal: string; confidence: string; evidence_counts: { quiz_attempts: number; incorrect_quiz_attempts: number; ai_exam_attempts: number; incorrect_ai_exam_attempts: number; review_events: number; due_flashcards: number; positive_review_ratings: number }; interpretation: string; recommended_actions: string[] };
+type LearningDiagnostic = { concept_id: string; label: string; signal: string; confidence: string; coverage: { lecture_count: number; flashcard_count: number; job_ids: string[]; last_reviewed_at: string | null; review_rating_counts: { again: number; hard: number; good: number; easy: number } }; evidence_counts: { quiz_attempts: number; incorrect_quiz_attempts: number; ai_exam_attempts: number; incorrect_ai_exam_attempts: number; review_events: number; due_flashcards: number; positive_review_ratings: number }; interpretation: string; recommended_actions: string[] };
 type LearningDiagnostics = { processed_lecture_count: number; available_lecture_count: number; diagnostic_count: number; diagnostics: LearningDiagnostic[]; cloud_processing: boolean; limitations: string[] };
 
 type StudyPlan = {
@@ -1211,7 +1211,9 @@ export default function Home() {
             <div><b>{item.label}</b><small>{item.confidence.replaceAll("_", " ")} activity sample · {item.evidence_counts.quiz_attempts + item.evidence_counts.ai_exam_attempts} quiz/exam attempts · {item.evidence_counts.review_events} reviews</small></div>
             <span className={item.signal === "repeated_retrieval_errors" || item.signal === "mixed_signals" ? "analytics-tag attention" : "analytics-tag"}>{item.signal.replaceAll("_", " ")}</span>
             <p>{item.interpretation}</p>
+            <small>{item.coverage.lecture_count} source lectures · {item.coverage.flashcard_count} linked cards · {item.coverage.review_rating_counts.good} Good / {item.coverage.review_rating_counts.easy} Easy ratings{item.coverage.last_reviewed_at ? ` · Last reviewed ${new Date(item.coverage.last_reviewed_at).toLocaleDateString()}` : " · Not reviewed yet"}</small>
             <ul>{item.recommended_actions.map((action) => <li key={action}>{action}</li>)}</ul>
+            <button type="button" disabled={!!busy} onClick={() => loadTargetedReviewEvidence(item.label, item.coverage.job_ids)}>{busy === "targeted-review" && targetedReviewLabel === item.label ? "Finding source moments…" : "Open source moments"}</button>
           </article>)}</div> : <p className="search-empty">No concept-level evidence is available yet. Complete a quiz or flashcard review first.</p>}
           <ul className="kg-limitations">{learningDiagnostics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
             </div>}
