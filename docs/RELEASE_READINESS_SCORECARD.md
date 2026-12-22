@@ -91,6 +91,10 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)
 - PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
 - PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
+- PR #42: https://github.com/MOKOOLI/ai-student/pull/42 (CodeQL and dependency audits)
+- PR #43: https://github.com/MOKOOLI/ai-student/pull/43 (PostCSS/Pillow security remediation)
+- PR #45: https://github.com/MOKOOLI/ai-student/pull/45 (main-branch security and quality evidence)
+- PR #46: https://github.com/MOKOOLI/ai-student/pull/46 (Playwright browser smoke tests)
 
 ## Release policy
 
