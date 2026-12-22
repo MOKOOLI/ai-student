@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `5f13f22193e156fbc56328135b2066c0a039b9a6`
+**Main commit at this snapshot:** `b476825f645541df3de4c583c62f5cc1b052804f`
 
 ## Executive decision
 
@@ -47,7 +47,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
 - [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
-- [ ] Dependency and static security checks have no unresolved high-severity findings.
+- [ ] CodeQL and dependency vulnerability audits pass with no unresolved high-severity findings.
 
 ### P1 — Required for a high-confidence public release
 
@@ -57,7 +57,8 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Upload progress, cancellation, retry and recovery messaging reviewed.
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
-- [ ] Fresh install from a clean Windows account documented and repeated.\n- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
+- [ ] Fresh install from a clean Windows account documented and repeated.
+- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
 
 ## Known product limitations that must remain visible
 
@@ -71,7 +72,12 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
-- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)\n- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)\n- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
+- PR #22: https://github.com/MOKOOLI/ai-student/pull/22
+- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)
+- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)
+- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
+- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (committed npm lockfile and deterministic `npm ci`)
+- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
 
 ## Release policy
 
