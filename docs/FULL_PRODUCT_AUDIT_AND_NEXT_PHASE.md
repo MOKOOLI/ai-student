@@ -1,0 +1,123 @@
+# Full Product Audit and Next Implementation Phase
+
+**Audit baseline:** 2026-12-22  
+**Repository:** MOKOOLI/ai-student  
+**Audited main commit:** 62cdfd9a7ee55e93bcb1b9b42ff119146f202544
+
+## Executive assessment
+
+AI Student has moved beyond a lecture transcription prototype. The repository now contains a local-first learning and research workflow: media/document ingestion, transcript/OCR evidence, retrieval, tutoring, active recall, spaced repetition, adaptive planning, diagnostics, reports, calendar export, research-paper comparison, knowledge graphs, and single-/cross-lecture AI examinations.
+
+The most important next step is not to add disconnected AI buttons. It is to close the loop between evidence, practice, learner feedback, and planning, while keeping every recommendation traceable to its source and every expensive model call local and opt-in.
+
+## Repository and delivery audit
+
+- Main is at `62cdfd9a7ee55e93bcb1b9b42ff119146f202544`.
+- PRs #1 and #3–#8, #10–#18 are merged. PR #9 and #2 are closed without merge; PR #9 was a duplicate stacked change and should remain closed.
+- The latest main push has successful GitHub Actions runs for the web application and AI engine (run numbers 178 and 302, respectively).
+- The only reported commit status failure is Vercel: `Deployment rate limited — retry in 24 hours`. This is an external deployment quota, not a failed application test.
+- The repository homepage currently points to `https://ai-student-liart.vercel.app`; this audit does not assert that the latest main commit is deployed there.
+- Local Ollama, FFmpeg, faster-whisper, Tesseract, GPU acceleration, and real-user file workflows have not been verified on the user's Windows machine in this audit.
+
+## Capability inventory
+
+| Area | Current implementation | Audit judgement |
+|---|---|---|
+| Media ingestion | Video upload, audio extraction, optional transcription and keyframes/OCR | Strong foundation; validate resource limits and failure recovery on Windows |
+| Evidence model | Timestamped transcript/OCR and document/page provenance | Core differentiator; preserve provenance in every new workflow |
+| Lecture learning | Structured notes, search, quiz, flashcards, spaced repetition | Broad coverage; improve quality and feedback loops |
+| Personal tutoring | Per-lecture and library-wide local tutor | Useful, but keyword retrieval can miss synonyms and relevant passages |
+| AI examinations | Per-lecture and cross-lecture generation, hidden keys, one-time grading | Strong safeguards; question quality is not psychometrically validated |
+| Learner analytics | Activity counts, exact-label concept links, diagnostics | Transparent; do not relabel activity as mastery |
+| Planning | Per-lecture/library plans, missed-question retries, calendar export | Good base; cross-lecture exam outcomes should be integrated explicitly |
+| Research | PDF/office ingestion, BM25, optional semantic reranking, evidence matrices and graphs | Broad; scanned PDFs/OCR and citation verification remain gaps |
+| Privacy/cost | Local files and loopback-only Ollama; no paid model requirement | Aligns with local-first and zero-budget constraints |
+| Delivery | GitHub CI; Vercel free-tier deployment throttled | CI is green; production freshness is unconfirmed |
+
+## Cross-cutting risks and required safeguards
+
+1. **Evidence identity:** Evidence IDs are request/session scoped in several workflows. Persisted attempts must retain the session ID and source job/document ID; never treat a temporary evidence ID as globally stable.
+2. **Concept attribution:** Keep exact extracted-label matching as the default. Do not infer synonyms, scientific equivalence, or cross-course concept identity without explicit evidence and a transparent matching method.
+3. **Analytics interpretation:** Counts and review ratings are activity observations. They are not validated mastery, retention, ability, or exam-score predictions.
+4. **Model output:** Validate schemas, option uniqueness, answer indices, evidence IDs, and lecture coverage server-side. Keep answer keys hidden until submission. Reject empty or malformed output.
+5. **Local network boundary:** Ollama endpoints must remain loopback-only. Do not allow arbitrary user-supplied model URLs or cloud fallbacks.
+6. **Persistence:** Validate JSON stores on read, bound their size, handle malformed/corrupt records, and avoid duplicate grading or duplicate event ingestion.
+7. **Resource safety:** Bound upload bytes, pages, excerpts, lecture count, model timeout, and response size. Provide clear optional-dependency messages.
+8. **Accessibility and UX:** Ensure keyboard operation, visible focus, readable evidence labels, responsive layouts, loading/error/empty states, and no hidden answer leakage.
+9. **Deployment:** Batch changes and deploy only after the Vercel quota window clears. Do not purchase a plan or introduce paid APIs without explicit approval.
+
+## Next integrated implementation phase
+
+The following work should be delivered as one coherent learning loop rather than separate, overlapping features.
+
+### P0 — Cross-lecture assessment feedback into learning analytics
+
+- Read `library_exam_sessions.json` through a validated, bounded loader.
+- Aggregate only submitted attempts; ignore unsubmitted questions and reject malformed records safely.
+- Preserve exam session, question, lecture, evidence, and timestamp provenance.
+- Link an outcome to a concept only when the source evidence supports an exact existing extracted label. Otherwise report it as an unlinked library-exam outcome.
+- Deduplicate attempts by stable session/question identity.
+- Add tests for corrupt stores, duplicate submissions, unsubmitted answers, multiple lecture coverage, exact-label links, and no false concept attribution.
+
+### P0 — Cross-lecture adaptive review planning
+
+- Feed validated failed library-exam outcomes into a separate retry task type.
+- Keep the source lecture IDs and evidence references attached to each task.
+- Prioritize due reviews and previously missed items using documented deterministic rules.
+- Respect daily capacity; report unscheduled tasks instead of silently dropping them.
+- Never claim that the plan predicts mastery or performance.
+
+### P1 — Study Practice Studio / stepwise problem-solving tutor
+
+- Reuse the local loopback Ollama configuration and server-selected evidence.
+- Support staged hints: orienting hint, intermediate step, learner response, targeted feedback, and only then a worked solution when requested.
+- Ask the learner to supply an intermediate step rather than immediately exposing the final answer.
+- Require each substantive correction or explanation to reference available evidence IDs.
+- Explicitly say when the lecture library does not support a requested step; do not fill gaps with outside model knowledge.
+- Store practice sessions locally with bounded history and safe validation.
+- Add tests for hint progression, answer-key leakage, invalid evidence, insufficient evidence, and duplicate/invalid session state.
+
+### P1 — Retrieval and research quality
+
+- Add retrieval diagnostics showing matched terms and why evidence was selected.
+- Improve candidate diversity across lectures and transcript/OCR sources without pretending keyword retrieval is semantic.
+- Keep BM25 as the dependable baseline; semantic reranking remains optional and local.
+- Add explicit scanned/image-only PDF detection and a documented optional local OCR path.
+- Preserve page-level provenance and mark OCR-derived text as uncertain.
+
+### P1 — Reliability, privacy, and UX hardening
+
+- Audit all persisted JSON stores for schema checks, bounded reads, and graceful corruption handling.
+- Verify CORS and deployment configuration; ensure local-only endpoints are not accidentally exposed to the public frontend.
+- Add clear model status and dependency diagnostics without making an unrequested network call.
+- Check mobile layout, keyboard navigation, focus visibility, error states, and long evidence text.
+- Add tests for upload limits, malformed JSON, missing dependencies, timeout paths, and unsupported file content.
+
+### P2 — Windows local runtime verification
+
+This cannot be truthfully completed from GitHub alone. A user-side smoke test is still required for:
+- FFmpeg discovery and audio extraction;
+- faster-whisper CPU int8 transcription;
+- Tesseract OCR and keyframe processing;
+- Ollama loopback configuration and selected model availability;
+- end-to-end import, evidence navigation, tutor, exam, and calendar export;
+- memory/CPU/GPU use on the target laptop.
+
+## Acceptance criteria for the next code delivery
+
+- Backend and web CI both pass.
+- No paid service, API key, or cloud model is required.
+- All model-backed flows are explicitly local and opt-in.
+- Every generated learning item is tied to server-validated evidence.
+- Cross-lecture exam mistakes can be traced into a review task without false concept attribution.
+- Daily capacity and unscheduled work are visible.
+- Corrupt local stores fail safely and do not erase source files.
+- Documentation describes actual behavior and limitations, not aspirational functionality.
+- Production is only marked updated after Vercel reports a successful deployment of the exact main commit.
+
+## Current release decision
+
+**GitHub CI:** passing on the audited main commit.  
+**Production deployment:** blocked by Vercel free-tier API deployment rate limiting; not confirmed live.  
+**Local device validation:** pending a real Windows smoke test.  
+**Paid services:** none approved or required.
