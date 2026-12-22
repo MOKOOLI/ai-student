@@ -2206,3 +2206,57 @@ def test_learning_report_exports_markdown_with_source_traceability(client, monke
 def test_learning_report_validates_export_limits(client):
     assert client.get("/api/v1/learning-report?days=0").status_code == 422
     assert client.get("/api/v1/learning-report?max_concepts=1").status_code == 422
+
+
+
+def test_library_study_calendar_exports_all_day_events_with_source_provenance(client, monkeypatch):
+    monkeypatch.setattr(main, "get_library_adaptive_study_plan", lambda **kwargs: {
+        "processed_lecture_count": 2,
+        "days": [{
+            "date": "2026-12-23",
+            "tasks": [{
+                "title": "Review due cards, part 1",
+                "estimated_minutes": 8,
+                "job_id": "a" * 32,
+                "source_ids": ["card-1", "quiz-2"],
+            }],
+        }, {
+            "date": "2026-12-24",
+            "tasks": [{
+                "title": "Revisit CAR; T mistakes",
+                "estimated_minutes": 5,
+                "job_id": "b" * 32,
+                "source_ids": ["exam-session:question-3"],
+            }],
+        }],
+    })
+    response = client.get("/api/v1/study-plan/calendar.ics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/calendar")
+    assert 'attachment; filename="ai-student-study-plan.ics"' in response.headers["content-disposition"]
+    calendar = response.text
+    assert calendar.startswith("BEGIN:VCALENDAR\r\n")
+    assert calendar.count("BEGIN:VEVENT") == 2
+    assert "DTSTART;VALUE=DATE:20261223" in calendar
+    assert "DTEND;VALUE=DATE:20261224" in calendar
+    assert "SUMMARY:Review due cards\\, part 1" in calendar
+    assert "CAR\\; T mistakes" in calendar
+    assert "Lecture ID: " + "a" * 32 in calendar
+    assert "card-1\\, quiz-2" in calendar
+    assert "All-day placeholder" in calendar
+    assert "X-AI-STUDENT-EVENT-COUNT:2" in calendar
+    assert calendar.endswith("END:VCALENDAR\r\n")
+
+
+def test_library_study_calendar_handles_empty_plan_and_validates_limits(client, monkeypatch):
+    monkeypatch.setattr(main, "get_library_adaptive_study_plan", lambda **kwargs: {
+        "processed_lecture_count": 0,
+        "days": [{"date": "2026-12-23", "tasks": []}],
+    })
+    response = client.get("/api/v1/study-plan/calendar.ics")
+    assert response.status_code == 200
+    assert "BEGIN:VEVENT" not in response.text
+    assert "X-AI-STUDENT-EVENT-COUNT:0" in response.text
+    assert client.get("/api/v1/study-plan/calendar.ics?days=0").status_code == 422
+    assert client.get("/api/v1/study-plan/calendar.ics?minutes_per_day=5").status_code == 422
+    assert client.get("/api/v1/study-plan/calendar.ics?max_jobs=0").status_code == 422
