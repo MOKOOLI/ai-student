@@ -2200,7 +2200,7 @@ def test_learning_report_exports_markdown_with_source_traceability(client, monke
     assert "Source lecture IDs" in report
     assert "card-1" in report
     assert "No mastery score." in report
-    assert "\\n" in report
+    assert report.count("\n") > 10
 
 
 def test_learning_report_validates_export_limits(client):
