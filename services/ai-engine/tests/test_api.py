@@ -2012,6 +2012,10 @@ def test_learning_diagnostics_marks_sparse_activity_as_insufficient(client, monk
     assert item["confidence"] == "sparse"
     assert item["evidence_counts"]["quiz_attempts"] == 0
     assert item["evidence_counts"]["review_events"] == 0
+    assert item["coverage"]["lecture_count"] == 1
+    assert item["coverage"]["flashcard_count"] == 1
+    assert item["coverage"]["job_ids"] == [job_id]
+    assert item["coverage"]["last_reviewed_at"] is None
 
 
 def test_learning_diagnostics_exposes_mixed_signals_without_averaging(client, monkeypatch):
@@ -2039,6 +2043,9 @@ def test_learning_diagnostics_exposes_mixed_signals_without_averaging(client, mo
     assert item["signal"] == "mixed_signals"
     assert item["evidence_counts"]["incorrect_quiz_attempts"] == 1
     assert item["evidence_counts"]["positive_review_ratings"] == 1
+    assert item["coverage"]["review_rating_counts"]["good"] == 1
+    assert item["coverage"]["last_reviewed_at"] == "2026-12-20T12:00:00Z"
+    assert item["coverage"]["lecture_count"] == 1
     assert "do not establish why" in item["interpretation"]
 
 
