@@ -2052,3 +2052,82 @@ def test_learning_diagnostics_exposes_mixed_signals_without_averaging(client, mo
 def test_learning_diagnostics_validates_limits(client):
     assert client.get("/api/v1/learning-diagnostics?max_jobs=0").status_code == 422
     assert client.get("/api/v1/learning-diagnostics?max_concepts=2").status_code == 422
+
+
+def test_library_study_plan_enforces_one_shared_daily_capacity(client, monkeypatch):
+    job_ids = ["c" * 32, "d" * 32]
+    for job_id in job_ids:
+        job_dir = main.JOB_DIR / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "source.mp4").write_bytes(b"video")
+
+    def fake_plan(job_id, days, minutes_per_day):
+        return {
+            "progress": {
+                "total_flashcards": 3,
+                "due_flashcards": 2,
+                "new_flashcards": 1,
+                "missed_quiz_questions": 1,
+                "missed_ai_exam_questions": 1,
+            },
+            "days": [{
+                "tasks": [
+                    {"kind": "review_due", "source_ids": ["due-1", "due-2"]},
+                    {"kind": "retry_mistakes", "source_ids": ["quiz-1"]},
+                    {"kind": "retry_exam_mistakes", "source_ids": ["exam-1"]},
+                    {"kind": "learn_new", "source_ids": ["new-1"]},
+                ],
+            }],
+        }
+
+    monkeypatch.setattr(main, "get_adaptive_study_plan", fake_plan)
+    response = client.get("/api/v1/study-plan?days=2&minutes_per_day=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["processed_lecture_count"] == 2
+    assert body["progress"]["due_flashcards"] == 4
+    assert body["scheduled"]["due_flashcards"] == 4
+    assert body["scheduled"]["quiz_retries"] == 2
+    assert body["scheduled"]["ai_exam_retries"] == 0
+    assert body["unscheduled"]["ai_exam_retries"] == 2
+    assert all(day["estimated_minutes"] <= 10 for day in body["days"])
+    assert all(task["job_id"] in job_ids for day in body["days"] for task in day["tasks"])
+    assert body["cloud_processing"] is False
+
+
+def test_library_study_plan_reports_unreadable_lecture_without_dropping_library(client, monkeypatch):
+    readable_id = "e" * 32
+    unreadable_id = "f" * 32
+    for job_id in [readable_id, unreadable_id]:
+        job_dir = main.JOB_DIR / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "source.mp4").write_bytes(b"video")
+
+    def fake_plan(job_id, days, minutes_per_day):
+        if job_id == unreadable_id:
+            raise main.HTTPException(status_code=500, detail="Saved learning progress is invalid.")
+        return {
+            "progress": {
+                "total_flashcards": 1,
+                "due_flashcards": 0,
+                "new_flashcards": 1,
+                "missed_quiz_questions": 0,
+                "missed_ai_exam_questions": 0,
+            },
+            "days": [{"tasks": [{"kind": "learn_new", "source_ids": ["new-1"]}]}],
+        }
+
+    monkeypatch.setattr(main, "get_adaptive_study_plan", fake_plan)
+    response = client.get("/api/v1/study-plan?days=1&minutes_per_day=10")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["processed_lecture_count"] == 1
+    assert body["available_lecture_count"] == 2
+    assert body["skipped_lectures"][0]["job_id"] == unreadable_id
+    assert body["scheduled"]["new_flashcards"] == 1
+
+
+def test_library_study_plan_validates_limits(client):
+    assert client.get("/api/v1/study-plan?days=0").status_code == 422
+    assert client.get("/api/v1/study-plan?minutes_per_day=5").status_code == 422
+    assert client.get("/api/v1/study-plan?max_jobs=0").status_code == 422
