@@ -1349,6 +1349,80 @@ def test_learner_learning_analytics_aggregates_observed_signals_without_mastery_
     assert any("No mastery percentage" in item for item in body["limitations"])
 
 
+
+def test_library_exam_attempts_feed_learning_analytics_and_adaptive_review(client):
+    import json
+
+    job_ids = ["f" * 32, "9" * 32]
+    for job_id, content in zip(job_ids, [
+        "Mitochondria generate cellular energy through oxidative phosphorylation.",
+        "Oxidative phosphorylation supports ATP production in mitochondria.",
+    ]):
+        folder = main.JOB_DIR / job_id
+        folder.mkdir(parents=True)
+        (folder / "source.mp4").write_bytes(b"video")
+        (folder / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": 12, "text": content}]
+        }), encoding="utf-8")
+
+    cards = client.get(f"/api/v1/videos/{job_ids[0]}/flashcards").json()["cards"]
+    target = next(card for card in cards if card["answer"].casefold() == "phosphorylation")
+    session = {
+        "session_id": "a" * 32,
+        "lecture_ids": job_ids,
+        "questions": [
+            {"question_id": "library-q1", "evidence_ids": ["L1-S1"]},
+            {"question_id": "library-q2", "evidence_ids": ["L2-S1"]},
+            {"question_id": "library-q3", "evidence_ids": ["L2-S2"]},
+        ],
+        "evidence": {
+            "L1-S1": {"job_id": job_ids[0], "text": "Oxidative phosphorylation generates ATP."},
+            "L2-S1": {"job_id": job_ids[1], "text": "Oxidative phosphorylation occurs in mitochondria."},
+            "L2-S2": {"job_id": job_ids[1], "text": "Photosynthesis captures light energy."},
+        },
+        "attempts": [
+            {"question_id": "library-q1", "is_correct": False},
+            {"question_id": "library-q2", "is_correct": False},
+            {"question_id": "library-q3", "is_correct": False},
+        ],
+    }
+    main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    (main.DATA_ROOT / "library_exam_sessions.json").write_text(
+        json.dumps([session]), encoding="utf-8"
+    )
+
+    analytics = client.get("/api/v1/learning-analytics").json()
+    assert analytics["summary"]["library_exam_attempts"] == 3
+    assert analytics["summary"]["incorrect_library_exam_attempts"] == 3
+    assert analytics["summary"]["unlinked_library_exam_attempts"] == 1
+    assert analytics["summary"]["exam_attempts"] == 3
+    concept = next(item for item in analytics["concepts"] if item["label"].casefold() == "phosphorylation")
+    assert concept["exam_attempts"] == 2
+    assert concept["incorrect_exam_attempts"] == 2
+    assert "mastery_score" not in concept
+
+    plan = client.get("/api/v1/study-plan?days=7&minutes_per_day=30").json()
+    assert plan["progress"]["missed_ai_exam_questions"] >= 3
+    retry_tasks = [
+        task for day in plan["days"] for task in day["tasks"]
+        if task["kind"] == "retry_exam_mistakes"
+    ]
+    assert any(
+        source_id.startswith("library-exam:" + "a" * 32 + ":")
+        for task in retry_tasks for source_id in task["source_ids"]
+    )
+
+
+def test_library_exam_session_store_rejects_oversized_or_malformed_records(client):
+    main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    store = main.DATA_ROOT / "library_exam_sessions.json"
+    store.write_text(json.dumps([{"session_id": "bad"}]), encoding="utf-8")
+    response = client.get("/api/v1/learning-analytics")
+    assert response.status_code == 500
+    store.write_text("[]" + (" " * (5 * 1024 * 1024)), encoding="utf-8")
+    response = client.get("/api/v1/learning-analytics")
+    assert response.status_code == 500
+
 def test_learner_learning_analytics_validates_limits_and_skips_empty_library(client):
     assert client.get("/api/v1/learning-analytics?max_jobs=0").status_code == 422
     assert client.get("/api/v1/learning-analytics?max_concepts=2").status_code == 422
