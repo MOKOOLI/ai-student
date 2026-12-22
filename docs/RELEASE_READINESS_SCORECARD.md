@@ -60,7 +60,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Fresh install from a clean Windows account documented and repeated.
 - [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
 
-## Known product limitations that must remain visible
+## Explicit security exception\n\n- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.\n\n## Known product limitations that must remain visible
 
 1. BM25 and keyword retrieval can miss synonyms and related wording; optional local semantic reranking is not a substitute for source verification.
 2. AI-generated questions, hints, feedback and worked solutions are schema/evidence checked but are not psychometrically validated or independently proven correct.
