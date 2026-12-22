@@ -143,7 +143,7 @@ The frontend uses `NEXT_PUBLIC_API_BASE_URL`, defaulting to `http://127.0.0.1:80
 - AI-generated claims must be distinguishable from source material.
 - Any future paid integration requires explicit owner approval.
 
-See [Product specification](docs/PRODUCT_SPEC.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), [Privacy](docs/PRIVACY.md) and the [Release Readiness Scorecard](docs/RELEASE_READINESS_SCORECARD.md).
+See [Product specification](docs/PRODUCT_SPEC.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), [Privacy](docs/PRIVACY.md) and the [Release Readiness Scorecard](docs/RELEASE_READINESS_SCORECARD.md). For Windows setup diagnostics, see the [Local Readiness Check](docs/LOCAL_READINESS.md).
 
 ## Optional local semantic retrieval
 
