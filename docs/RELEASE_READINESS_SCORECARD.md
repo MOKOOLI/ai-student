@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `b476825f645541df3de4c583c62f5cc1b052804f`
+**Main commit at this snapshot:** `6b66bb4bbd7c65db3fbe8e4f887c25526f84eb26`
 
 ## Executive decision
 
@@ -22,8 +22,8 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | PR #27 head passed both Backend and Web workflows; the immediately preceding Backend run recorded 126 passed; Node 24 web typecheck/build and deterministic `npm ci` passed in PR #38 | Current CI uses checkout/setup-node/setup-python v7, read-only contents permissions, non-persisted checkout credentials, cancellation of superseded runs, and a committed npm lockfile |
-| Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
+| Main branch CI | Main commit `6b66bb4bbd7c65db3fbe8e4f887c25526f84eb26`: Backend CI and Web typecheck/build passed; the security-remediation PR also passed Backend, Web, CodeQL (Python and JavaScript/TypeScript), npm audit and pip-audit with the one documented Pillow exception | Current CI uses checkout/setup-node/setup-python v7, read-only contents permissions, non-persisted checkout credentials, cancellation of superseded runs, and a committed npm lockfile |
+| Production | Latest READY production deployment is commit `bbd749f912ad379e69adf9f8e4da5a1825058690`; current main is `6b66bb4bbd7c65db3fbe8e4f887c25526f84eb26` | Production is live but behind current main; a newer deployment is blocked by Vercel's free-tier deployment rate limit |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
 | Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, no persisted checkout credentials, and weekly Dependabot | Improved; full threat review, concurrent writes, deletion/backup behavior and dependency audit still pending |
@@ -33,6 +33,8 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 A release may be described as 99% ready only when every P0 gate below has passing evidence.
 
 ### P0 — Must pass before release
+
+- [x] Deterministic frontend dependency resolution: committed `package-lock.json`; `npm ci`, typecheck and production build passed on the security-remediation PR.
 
 - [ ] Latest `main` Backend CI passes.
 - [ ] Latest `main` Web typecheck and production build pass.
@@ -47,7 +49,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Source timestamps, lecture IDs and page provenance remain traceable in all relevant outputs.
 - [ ] Malformed/oversized persisted stores, duplicate submissions and interrupted writes are tested.
 - [ ] No secrets, private learner files or personal recordings are present in repository history.
-- [ ] Dependency and static security checks have no unresolved high-severity findings.
+- [x] CodeQL and npm audit pass; pip-audit passes with only the documented temporary medium-severity Pillow CVE exception.
 
 ### P1 — Required for a high-confidence public release
 
@@ -60,7 +62,11 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Fresh install from a clean Windows account documented and repeated.
 - [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
 
-## Explicit security exception\n\n- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.\n\n## Known product limitations that must remain visible
+## Explicit security exception
+
+- Pillow 13.0.0 is affected by [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), a moderate local availability issue in ImageMath integer division/modulo. The advisory currently lists no patched version. A repository-wide search found no ImageMath/lambda_eval usage in AI Student. The pip audit ignores only this CVE; remove the exception as soon as a fixed Pillow release is available.
+
+## Known product limitations that must remain visible
 
 1. BM25 and keyword retrieval can miss synonyms and related wording; optional local semantic reranking is not a substitute for source verification.
 2. AI-generated questions, hints, feedback and worked solutions are schema/evidence checked but are not psychometrically validated or independently proven correct.
@@ -86,6 +92,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)
 - PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
 - PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
+- PR #43: https://github.com/MOKOOLI/ai-student/pull/43 (PostCSS/Pillow security remediation; pending merge)
 
 ## Release policy
 
