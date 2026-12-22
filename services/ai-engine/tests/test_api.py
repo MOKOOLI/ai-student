@@ -2193,7 +2193,7 @@ def test_learning_report_exports_markdown_with_source_traceability(client, monke
     response = client.get("/api/v1/learning-report")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/markdown")
-    assert "attachment; filename=\\"ai-student-learning-report.md\\"" in response.headers["content-disposition"]
+    assert 'attachment; filename="ai-student-learning-report.md"' in response.headers["content-disposition"]
     report = response.text
     assert "# AI Student — Learning Report" in report
     assert "Cell \\| cycle" in report
