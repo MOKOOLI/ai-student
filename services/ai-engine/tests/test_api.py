@@ -1984,3 +1984,64 @@ def test_ai_exam_requires_local_model_and_valid_difficulty(client, monkeypatch):
     assert client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1}).status_code == 503
     assert client.post(f"/api/v1/videos/{job_id}/exam", json={"question_count": 1, "difficulty": "expert"}).status_code == 422
 
+
+
+def test_learning_diagnostics_returns_empty_without_inventing_concepts(client):
+    response = client.get("/api/v1/learning-diagnostics")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["diagnostic_count"] == 0
+    assert body["diagnostics"] == []
+    assert body["cloud_processing"] is False
+    assert any("No mastery score" in item for item in body["limitations"])
+
+
+def test_learning_diagnostics_marks_sparse_activity_as_insufficient(client, monkeypatch):
+    job_id = "a" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    monkeypatch.setattr(main, "generate_extractive_flashcards", lambda *args, **kwargs: {
+        "cards": [{"card_id": "card-1", "answer": "Mitochondria", "timestamp_seconds": 12}],
+    })
+
+    response = client.get("/api/v1/learning-diagnostics")
+    assert response.status_code == 200
+    item = response.json()["diagnostics"][0]
+    assert item["signal"] == "insufficient_evidence"
+    assert item["confidence"] == "sparse"
+    assert item["evidence_counts"]["quiz_attempts"] == 0
+    assert item["evidence_counts"]["review_events"] == 0
+
+
+def test_learning_diagnostics_exposes_mixed_signals_without_averaging(client, monkeypatch):
+    job_id = "b" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    monkeypatch.setattr(main, "generate_extractive_flashcards", lambda *args, **kwargs: {
+        "cards": [{"card_id": "card-1", "answer": "Mitochondria", "timestamp_seconds": 12}],
+    })
+    (job_dir / "flashcard_reviews.json").write_text(json.dumps({
+        "card-1": {
+            "last_rating": 2,
+            "last_reviewed_at": "2026-12-20T12:00:00Z",
+            "due_at": "2099-01-01T00:00:00Z",
+        },
+    }), encoding="utf-8")
+    (job_dir / "quiz_attempts.json").write_text(json.dumps([
+        {"quiz_id": "quiz-1", "card_id": "card-1", "is_correct": False},
+    ]), encoding="utf-8")
+
+    response = client.get("/api/v1/learning-diagnostics")
+    assert response.status_code == 200
+    item = response.json()["diagnostics"][0]
+    assert item["signal"] == "mixed_signals"
+    assert item["evidence_counts"]["incorrect_quiz_attempts"] == 1
+    assert item["evidence_counts"]["positive_review_ratings"] == 1
+    assert "do not establish why" in item["interpretation"]
+
+
+def test_learning_diagnostics_validates_limits(client):
+    assert client.get("/api/v1/learning-diagnostics?max_jobs=0").status_code == 422
+    assert client.get("/api/v1/learning-diagnostics?max_concepts=2").status_code == 422
