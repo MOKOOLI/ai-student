@@ -84,6 +84,17 @@ type StudyPlan = {
   days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
 };
 
+type LibraryStudyPlan = {
+  processed_lecture_count: number;
+  available_lecture_count: number;
+  progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number; missed_ai_exam_questions: number };
+  scheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
+  unscheduled: { due_flashcards: number; quiz_retries: number; ai_exam_retries: number; new_flashcards: number };
+  days: { date: string; day_number: number; capacity_minutes: number; estimated_minutes: number; tasks: { kind: string; title: string; job_id: string; item_count: number; estimated_minutes: number; source_ids: string[] }[] }[];
+  skipped_lectures: { job_id: string; reason: string; detail: string }[];
+  limitations: string[];
+};
+
 type JobStatus = {
   job_id: string;
   status: string;
@@ -148,6 +159,7 @@ export default function Home() {
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
   const [learningDiagnostics, setLearningDiagnostics] = useState<LearningDiagnostics | null>(null);
+  const [libraryStudyPlan, setLibraryStudyPlan] = useState<LibraryStudyPlan | null>(null);
   const [targetedReviewLabel, setTargetedReviewLabel] = useState("");
   const [targetedReviewEvidence, setTargetedReviewEvidence] = useState<TargetedReviewEvidence[]>([]);
   const [researchFile, setResearchFile] = useState<File | null>(null);
@@ -719,6 +731,22 @@ export default function Home() {
     }
   }
 
+  async function loadLibraryStudyPlan() {
+    setBusy("library-study-plan");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/study-plan?days=7&minutes_per_day=30&max_jobs=50`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setLibraryStudyPlan(data);
+      setNotice(`Library plan built from ${data.processed_lecture_count} lectures with one shared 30-minute daily budget.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the library-wide study plan.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askPersonalTutor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !tutorQuestion.trim()) return;
@@ -1205,6 +1233,33 @@ export default function Home() {
             {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
             <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
           </> : <p className="search-footnote">This analyzes local saved progress only. Select Analyze my learning to aggregate signals across lectures.</p>}
+          <div className="study-guide-output">
+            <div className="study-guide-toolbar"><span>LIBRARY-WIDE ADAPTIVE STUDY PLAN</span><button type="button" disabled={!!busy} onClick={loadLibraryStudyPlan}>{busy === "library-study-plan" ? "Building plan…" : libraryStudyPlan ? "Refresh 7-day plan" : "Build 7-day plan"}</button></div>
+            {libraryStudyPlan ? <>
+              <div className="plan-metrics">
+                <div><strong>{libraryStudyPlan.processed_lecture_count}/{libraryStudyPlan.available_lecture_count}</strong><small>Lectures included</small></div>
+                <div><strong>{libraryStudyPlan.scheduled.due_flashcards + libraryStudyPlan.scheduled.quiz_retries + libraryStudyPlan.scheduled.ai_exam_retries + libraryStudyPlan.scheduled.new_flashcards}</strong><small>Tasks scheduled</small></div>
+                <div><strong>{libraryStudyPlan.days.reduce((sum, day) => sum + day.estimated_minutes, 0)} min</strong><small>Total planned time</small></div>
+              </div>
+              <div className="kg-metrics">
+                <span><b>{libraryStudyPlan.scheduled.due_flashcards}</b> due reviews</span>
+                <span><b>{libraryStudyPlan.scheduled.quiz_retries}</b> quiz retries</span>
+                <span><b>{libraryStudyPlan.scheduled.ai_exam_retries}</b> exam retries</span>
+                <span><b>{libraryStudyPlan.scheduled.new_flashcards}</b> new cards</span>
+              </div>
+              <div className="plan-days">{libraryStudyPlan.days.map((day) => <div className="plan-day" key={day.date}>
+                <div className="plan-day-head"><b>DAY {day.day_number}</b><span>{day.date}</span><small>{day.estimated_minutes}/{day.capacity_minutes} min</small></div>
+                {day.tasks.length ? day.tasks.map((task, index) => <div className="plan-task" key={`${day.date}-${task.job_id}-${task.kind}-${index}`}>
+                  <span className="plan-task-dot" />
+                  <span>{task.title}<small>Lecture {task.job_id.slice(0, 8)} · {task.estimated_minutes} min</small></span>
+                  <b>{task.item_count} items</b>
+                </div>) : <p className="plan-rest">No tasks scheduled for this day.</p>}
+              </div>)}</div>
+              {(libraryStudyPlan.unscheduled.due_flashcards + libraryStudyPlan.unscheduled.quiz_retries + libraryStudyPlan.unscheduled.ai_exam_retries + libraryStudyPlan.unscheduled.new_flashcards) > 0 && <p className="plan-overflow">Some tasks do not fit within this 7-day time budget. Increase daily study time or extend the planning horizon when you need a larger plan.</p>}
+              {libraryStudyPlan.skipped_lectures.length > 0 && <p className="search-footnote">{libraryStudyPlan.skipped_lectures.length} lecture folders were skipped because saved learning data could not be read.</p>}
+              <ul className="kg-limitations">{libraryStudyPlan.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </> : <p>Build one schedule across your recent lectures. A single daily time budget is shared across all included sources.</p>}
+          </div>
           {learningDiagnostics && <div className="study-guide-output">
           <div className="study-guide-toolbar"><span>LEARNING DIAGNOSTICS · {learningDiagnostics.diagnostic_count} CONCEPTS</span><span>Evidence-based · No mastery score</span></div>
           {learningDiagnostics.diagnostics.length ? <div className="analytics-concept-list">{learningDiagnostics.diagnostics.map((item) => <article className="analytics-concept" key={item.concept_id}>
