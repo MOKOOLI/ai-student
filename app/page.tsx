@@ -50,6 +50,7 @@ type KnowledgeEdge = { id: string; source: string; target: string; relation: str
 type KnowledgeGraph = { nodes: KnowledgeNode[]; edges: KnowledgeEdge[]; concept_count: number; relationship_count: number; limitations: string[] };
 
 type LearningConceptSignal = { concept_id: string; label: string; lecture_count: number; job_ids: string[]; flashcard_count: number; review_events: number; ratings: { again: number; hard: number; good: number; easy: number }; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number; last_reviewed_at: string | null; signal: string };
+type TargetedReviewEvidence = { job_id: string; timestamp_seconds: number; source: string; text: string; frame?: string | null };
 type ResearchKnowledgeGraph = {
   processed_lecture_count: number; processed_document_count: number; processed_office_document_count: number; available_office_document_count: number; concept_count: number;
   relationship_count: number; cross_source_concept_count: number;
@@ -144,6 +145,8 @@ export default function Home() {
   const [includeResearchInTutor, setIncludeResearchInTutor] = useState(false);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
+  const [targetedReviewLabel, setTargetedReviewLabel] = useState("");
+  const [targetedReviewEvidence, setTargetedReviewEvidence] = useState<TargetedReviewEvidence[]>([]);
   const [researchFile, setResearchFile] = useState<File | null>(null);
   const [researchDocuments, setResearchDocuments] = useState<ResearchDocument[]>([]);
   const [researchKnowledgeGraph, setResearchKnowledgeGraph] = useState<ResearchKnowledgeGraph | null>(null);
@@ -632,6 +635,34 @@ export default function Home() {
       setNotice(`Knowledge graph created: ${data.concept_count} concepts and ${data.relationship_count} co-mentions.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not build the knowledge graph.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadTargetedReviewEvidence(label: string, jobIds: string[]) {
+    setBusy("targeted-review");
+    setError("");
+    setTargetedReviewLabel(label);
+    setTargetedReviewEvidence([]);
+    try {
+      const selectedJobIds = jobIds.slice(0, 20);
+      const results = await Promise.allSettled(selectedJobIds.map(async (jobId) => {
+        const response = await fetch(`${API}/api/v1/videos/${jobId}/knowledge-graph?max_concepts=120`);
+        if (!response.ok) throw new Error(await readError(response));
+        const data = await response.json() as { nodes: Array<{ label: string; evidence: Array<Omit<TargetedReviewEvidence, "job_id">> }> };
+        const node = data.nodes.find((item) => item.label.trim().toLocaleLowerCase() === label.trim().toLocaleLowerCase());
+        return (node?.evidence || []).map((item) => ({ ...item, job_id: jobId }));
+      }));
+      const evidence = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+      const failedLectures = results.filter((result) => result.status === "rejected").length;
+      evidence.sort((a, b) => a.job_id.localeCompare(b.job_id) || a.timestamp_seconds - b.timestamp_seconds);
+      setTargetedReviewEvidence(evidence);
+      setNotice(evidence.length
+        ? `Found ${evidence.length} source moments for ${label} across ${selectedJobIds.length - failedLectures} readable lectures.${failedLectures ? ` ${failedLectures} lecture(s) could not be checked.` : ""}`
+        : `No exact-label source moments were found for ${label}.${failedLectures ? ` ${failedLectures} lecture(s) could not be checked.` : ""}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load source moments for targeted review.");
     } finally {
       setBusy("");
     }
@@ -1136,7 +1167,6 @@ export default function Home() {
               <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
               <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts + learningAnalytics.summary.incorrect_exam_attempts}</strong><small>Incorrect answers</small></div>
             </div>
-            <p className="search-footnote">These are observed activity counts, not a mastery score or a prediction of exam performance.</p>
             <div className="kg-metrics">
               <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
               <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
@@ -1148,7 +1178,9 @@ export default function Home() {
               <div><b>{concept.label}</b><small>{concept.lecture_count} lecture{concept.lecture_count === 1 ? "" : "s"} · {concept.flashcard_count} cards · {concept.review_events} review records</small></div>
               <div className="analytics-signal"><strong>{concept.incorrect_quiz_attempts + concept.incorrect_exam_attempts}</strong><small>incorrect</small><strong>{concept.exam_attempts}</strong><small>AI exam</small><strong>{concept.due_flashcards}</strong><small>due</small></div>
               <span className={concept.signal === "repeated_quiz_errors" || concept.signal === "repeated_exam_errors" ? "analytics-tag attention" : "analytics-tag"}>{concept.signal.replaceAll("_", " ")}</span>
+              <button type="button" disabled={!!busy} onClick={() => loadTargetedReviewEvidence(concept.label, concept.job_ids)}>{busy === "targeted-review" && targetedReviewLabel === concept.label ? "Finding sources…" : "Review source moments"}</button>
             </article>)}</div> : <p className="search-empty">No concept-level learning activity is available yet. Process lectures and complete reviews or quizzes first.</p>}
+            {targetedReviewLabel && <div className="study-guide-output"><div className="study-guide-toolbar"><span>TARGETED REVIEW · {targetedReviewLabel}</span><span>{targetedReviewEvidence.length} source moments</span></div>{targetedReviewEvidence.length ? <><p className="search-footnote">Playback jumps are enabled only when the matching lecture is currently open; evidence from other lectures remains visible for context.</p><div className="event-list">{targetedReviewEvidence.map((item, index) => <button className="event-row" type="button" key={`${item.job_id}-${item.timestamp_seconds}-${index}`} disabled={job?.job_id !== item.job_id} onClick={() => seek(item.timestamp_seconds)}><span>{timecode(item.timestamp_seconds)} · {item.source} · {item.job_id.slice(0, 8)}{job?.job_id === item.job_id ? " · open lecture" : " · open matching lecture to jump"}</span><small>{item.text}</small></button>)}</div></> : <p className="search-footnote">No matching evidence was returned. The knowledge graph uses exact extracted labels and may omit concepts outside its current extraction limit.</p>}</div>}
             {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
             <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
           </> : <p className="search-footnote">This analyzes local saved progress only. Select Analyze my learning to aggregate signals across lectures.</p>}
