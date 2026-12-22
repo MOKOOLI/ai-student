@@ -170,6 +170,7 @@ export default function Home() {
   const [libraryTutorScope, setLibraryTutorScope] = useState<{processed_lecture_count:number;available_lecture_count:number;skipped_lecture_count:number} | null>(null);
   const [practiceQuestion, setPracticeQuestion] = useState("");
   const [practiceSessionId, setPracticeSessionId] = useState("");
+  const [practiceActiveQuestion, setPracticeActiveQuestion] = useState("");
   const [practiceHint, setPracticeHint] = useState("");
   const [practiceEvidence, setPracticeEvidence] = useState<PracticeEvidence[]>([]);
   const [practiceStepInput, setPracticeStepInput] = useState("");
@@ -905,6 +906,7 @@ export default function Home() {
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
       setPracticeSessionId(data.session_id);
+      setPracticeActiveQuestion(data.question || practiceQuestion.trim());
       setPracticeHint(data.hint);
       setPracticeEvidence(data.evidence || []);
       setNotice("Practice started with " + (data.evidence || []).length + " source excerpts from local lectures.");
@@ -1484,7 +1486,7 @@ export default function Home() {
           {practiceSessionId && <>
             <div className="practice-stage">
               <span>YOUR PROBLEM</span>
-              <p>{practiceQuestion}</p>
+              <p>{practiceActiveQuestion}</p>
               <span>STARTING HINT</span>
               <p>{practiceHint}</p>
             </div>
