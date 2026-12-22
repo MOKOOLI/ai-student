@@ -2261,3 +2261,52 @@ def test_library_study_calendar_handles_empty_plan_and_validates_limits(client, 
     assert client.get("/api/v1/study-plan/calendar.ics?days=0").status_code == 422
     assert client.get("/api/v1/study-plan/calendar.ics?minutes_per_day=5").status_code == 422
     assert client.get("/api/v1/study-plan/calendar.ics?max_jobs=0").status_code == 422
+
+
+
+def test_library_tutor_retrieves_across_lectures_and_preserves_source_ids(client, monkeypatch):
+    first_id = "1" * 32
+    second_id = "2" * 32
+    for job_id, timestamp, text in [
+        (first_id, 12.5, "CAR T cells recognize a target antigen."),
+        (second_id, 38.0, "CAR T treatment can produce durable responses in selected patients."),
+    ]:
+        folder = main.JOB_DIR / job_id
+        folder.mkdir(parents=True)
+        (folder / "source.mp4").write_bytes(b"video")
+        (folder / "transcript.json").write_text(json.dumps({
+            "segments": [{"start": timestamp, "text": text}],
+        }), encoding="utf-8")
+    _fake_ollama(monkeypatch, "The lectures describe target recognition and clinical response.")
+    response = client.post("/api/v1/library/tutor", json={
+        "question": "Explain CAR T treatment",
+        "max_lectures": 10,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["cloud_processing"] is False
+    assert body["processed_lecture_count"] == 2
+    assert body["answer"].startswith("The lectures")
+    assert {item["job_id"] for item in body["evidence"]} == {first_id, second_id}
+    assert all(item["evidence_id"].startswith("L") for item in body["evidence"])
+    assert all(item["timestamp_seconds"] in {12.5, 38.0} for item in body["evidence"])
+    assert "keyword-retrieved" in body["limitation"]
+
+
+def test_library_tutor_refuses_to_answer_without_matching_evidence(client, monkeypatch):
+    folder = main.JOB_DIR / ("3" * 32)
+    folder.mkdir(parents=True)
+    (folder / "source.mp4").write_bytes(b"video")
+    (folder / "transcript.json").write_text(json.dumps({
+        "segments": [{"start": 2, "text": "A lecture about mitochondria and cellular respiration."}],
+    }), encoding="utf-8")
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "none")
+    response = client.post("/api/v1/library/tutor", json={"question": "What is photosynthesis?"})
+    assert response.status_code == 409
+    assert "No answer was generated" in response.json()["detail"]
+
+
+def test_library_tutor_validates_query_and_lecture_limit(client):
+    assert client.post("/api/v1/library/tutor", json={"question": "the and is"}).status_code == 400
+    assert client.post("/api/v1/library/tutor", json={"question": "cell", "max_lectures": 0}).status_code == 422
+    assert client.post("/api/v1/library/tutor", json={"question": "cell", "max_lectures": 101}).status_code == 422
