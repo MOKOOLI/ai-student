@@ -1,0 +1,44 @@
+name: Browser end-to-end smoke tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "package.json"
+      - "package-lock.json"
+      - "playwright.config.ts"
+      - "tests/e2e/**"
+      - ".github/workflows/e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "package.json"
+      - "package-lock.json"
+      - "playwright.config.ts"
+      - "tests/e2e/**"
+      - ".github/workflows/e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
