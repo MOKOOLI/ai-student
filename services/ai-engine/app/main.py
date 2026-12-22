@@ -2317,6 +2317,59 @@ def get_learner_learning_analytics(
                     if attempt.get("is_correct") is False:
                         concept["incorrect_exam_attempts"] += 1
 
+    # Include cross-lecture exams in the same observed-activity totals. Concept
+    # attribution remains conservative: a cited excerpt must literally contain
+    # an existing extracted flashcard label; otherwise the result stays unlinked.
+    library_exam_attempt_count = incorrect_library_exam_attempt_count = 0
+    unlinked_library_exam_attempt_count = 0
+    for session in _read_library_exam_sessions():
+        questions = session.get("questions", [])
+        evidence_by_id = session.get("evidence", {})
+        attempts = session.get("attempts", [])
+        if not isinstance(questions, list) or not isinstance(evidence_by_id, dict) or not isinstance(attempts, list):
+            continue
+        question_by_id = {
+            str(question.get("question_id")): question
+            for question in questions if isinstance(question, dict)
+        }
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                continue
+            question = question_by_id.get(str(attempt.get("question_id", "")))
+            if not isinstance(question, dict):
+                continue
+            evidence_ids = question.get("evidence_ids", [])
+            if not isinstance(evidence_ids, list) or not evidence_ids:
+                unlinked_library_exam_attempt_count += 1
+                continue
+            cited_items = [
+                evidence_by_id.get(evidence_id)
+                for evidence_id in evidence_ids
+                if isinstance(evidence_id, str) and isinstance(evidence_by_id.get(evidence_id), dict)
+            ]
+            if not cited_items:
+                unlinked_library_exam_attempt_count += 1
+                continue
+            library_exam_attempt_count += 1
+            exam_attempt_count += 1
+            is_incorrect = attempt.get("is_correct") is False
+            if is_incorrect:
+                incorrect_library_exam_attempt_count += 1
+                incorrect_exam_attempt_count += 1
+            evidence_text = " ".join(str(item.get("text", "")) for item in cited_items).casefold()
+            matched_labels = {
+                label for label in concepts
+                if len(label) >= 4 and label in evidence_text
+            }
+            if not matched_labels:
+                unlinked_library_exam_attempt_count += 1
+            for label in matched_labels:
+                concept = concepts.get(label)
+                if concept is not None:
+                    concept["exam_attempts"] += 1
+                    if is_incorrect:
+                        concept["incorrect_exam_attempts"] += 1
+
     ranked = sorted(
         concepts.values(),
         key=lambda item: (-len(item["job_ids"]), -(item["incorrect_exam_attempts"] + item["incorrect_quiz_attempts"]), item["label"].casefold()),
@@ -2359,6 +2412,9 @@ def get_learner_learning_analytics(
             "incorrect_quiz_attempts": incorrect_attempt_count,
             "exam_attempts": exam_attempt_count,
             "incorrect_exam_attempts": incorrect_exam_attempt_count,
+            "library_exam_attempts": library_exam_attempt_count,
+            "incorrect_library_exam_attempts": incorrect_library_exam_attempt_count,
+            "unlinked_library_exam_attempts": unlinked_library_exam_attempt_count,
         },
         "concepts": output_concepts,
         "skipped_lectures": [],
@@ -2788,11 +2844,26 @@ def generate_ai_exam(job_id: str, payload: ExamGenerateRequest) -> dict[str, Any
 
 
 def _read_library_exam_sessions() -> list[dict[str, Any]]:
+    """Read the bounded local cross-lecture exam store and reject malformed records."""
     path = DATA_ROOT / "library_exam_sessions.json"
     try:
-        value = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
-        if not isinstance(value, list):
-            raise ValueError("Library exam sessions must be a list.")
+        if not path.is_file():
+            return []
+        if path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Library exam session store exceeds the 5 MiB safety limit.")
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, list) or len(value) > 100:
+            raise ValueError("Library exam sessions must be a list of at most 100 records.")
+        for session in value:
+            if not isinstance(session, dict):
+                raise ValueError("Library exam session must be an object.")
+            if (
+                not isinstance(session.get("session_id"), str)
+                or not isinstance(session.get("questions"), list)
+                or not isinstance(session.get("attempts", []), list)
+                or not isinstance(session.get("evidence", {}), dict)
+            ):
+                raise ValueError("Library exam session has an invalid shape.")
         return value
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved library exam sessions are invalid.") from exc
@@ -3096,6 +3167,43 @@ def get_library_adaptive_study_plan(
                         "job_id": job_id,
                         "source_id": str(source_id),
                     })
+
+    # Add failed cross-lecture exam questions to the same capacity-aware retry
+    # queue, retaining a stable session/question locator and a real source lecture.
+    processed_set = set(processed_job_ids)
+    for session in _read_library_exam_sessions():
+        question_by_id = {
+            str(question.get("question_id")): question
+            for question in session.get("questions", [])
+            if isinstance(question, dict)
+        }
+        evidence_by_id = session.get("evidence", {})
+        if not isinstance(evidence_by_id, dict):
+            continue
+        for attempt in session.get("attempts", []):
+            if not isinstance(attempt, dict) or attempt.get("is_correct") is not False:
+                continue
+            question_id = str(attempt.get("question_id", ""))
+            question = question_by_id.get(question_id)
+            if not question:
+                continue
+            evidence_ids = question.get("evidence_ids", [])
+            if not isinstance(evidence_ids, list):
+                continue
+            source_jobs = []
+            for evidence_id in evidence_ids:
+                evidence_item = evidence_by_id.get(evidence_id)
+                if isinstance(evidence_item, dict):
+                    source_job = str(evidence_item.get("job_id", ""))
+                    if source_job in processed_set and source_job not in source_jobs:
+                        source_jobs.append(source_job)
+            if not source_jobs:
+                continue
+            totals["missed_ai_exam_questions"] += 1
+            queues["retry_exam_mistakes"].append({
+                "job_id": source_jobs[0],
+                "source_id": f"library-exam:{session.get('session_id', 'unknown')}:{question_id}",
+            })
 
     now = datetime.now(timezone.utc)
     daily = [{
