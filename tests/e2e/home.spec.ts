@@ -100,3 +100,26 @@ test("guided practice keeps the worked solution gated until an intermediate atte
     page.getByText("The source-supported sequence is target recognition followed by T-cell activation."),
   ).toBeVisible();
 });
+
+test("primary navigation is reachable by keyboard", async ({ page }) => {
+  await page.goto("/");
+
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "AI Student home" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Workspace" })).toBeFocused();
+});
+
+test("workspace has no horizontal overflow at common mobile and tablet widths", async ({ page }) => {
+  for (const width of [390, 430, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1, name: /Turn every lecture into lasting knowledge/i })).toBeVisible();
+
+    const dimensions = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      content: document.documentElement.scrollWidth,
+    }));
+    expect(dimensions.content, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(dimensions.viewport);
+  }
+});
