@@ -2816,18 +2816,23 @@ def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]
     skipped_lectures = 0
 
     for folder in selected:
+        if len(evidence) >= 100:
+            break
         try:
             lecture_evidence = _exam_source_evidence(folder.name)
         except HTTPException:
             skipped_lectures += 1
             continue
-        if not lecture_evidence:
+        remaining_capacity = 100 - len(evidence)
+        selected_evidence = lecture_evidence[:min(8, remaining_capacity)]
+        if not selected_evidence:
             continue
+        lecture_number = len(included_lecture_ids) + 1
         included_lecture_ids.append(folder.name)
-        for item in lecture_evidence[:8]:
+        for item in selected_evidence:
             evidence.append({
                 **item,
-                "evidence_id": f"L{len(included_lecture_ids)}-S{item['evidence_id'][1:]}",
+                "evidence_id": f"L{lecture_number}-S{item['evidence_id'][1:]}",
                 "job_id": folder.name,
             })
     if len(included_lecture_ids) < 2 or len(evidence) < 4:
@@ -2853,8 +2858,8 @@ def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]
         "valid evidence IDs, with four distinct plausible choices and exactly one correct answer. "
         "Never invent lecture IDs, evidence IDs, facts, or citations. If the excerpts do not support "
         "a useful question, avoid that topic. "
-        f"Difficulty: {payload.difficulty}. Number of questions: {payload.question_count}.\\n\\n"
-        "SOURCE EXCERPTS:\\n" + json.dumps(evidence_payload, ensure_ascii=False)
+        f"Difficulty: {payload.difficulty}. Number of questions: {payload.question_count}.\n\n"
+        "SOURCE EXCERPTS:\n" + json.dumps(evidence_payload, ensure_ascii=False)
     )
     request = urllib.request.Request(
         f"{base_url}/api/generate",
