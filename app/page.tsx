@@ -1136,6 +1136,7 @@ export default function Home() {
               <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
               <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts + learningAnalytics.summary.incorrect_exam_attempts}</strong><small>Incorrect answers</small></div>
             </div>
+            <p className="search-footnote">These are observed activity counts, not a mastery score or a prediction of exam performance.</p>
             <div className="kg-metrics">
               <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
               <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
