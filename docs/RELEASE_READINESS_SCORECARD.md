@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `b7c7cce3d17ae875ee283b5a77cc67b416fb7ba6`
+**Main commit:** `11815ddda957f5f9313e6ec0313f3627c6cefac5`
 
 ## Executive decision
 
@@ -22,7 +22,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Practice workspace UI | PR #22 merged; responsive panel, step submission, feedback, gated solution and lecture evidence links | Web typecheck and production build passed on PR head |
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
-| Main branch CI | Backend run #313 passed on PR #21 head; web run #179 passed on PR #22 head | Feature heads passed; main merge-commit web run #180 was queued at snapshot |
+| Main branch CI | Backend run #313: 126 passed, 1 warning; web run #180 passed on the PR #22 merge commit (same application tree as current main) | Latest application code passed backend tests, web typecheck and production build; the latest main commit after this was documentation-only |
 | Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
@@ -71,7 +71,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
-- PR #22: https://github.com/MOKOOLI/ai-student/pull/22
+- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)
 
 ## Release policy
 
