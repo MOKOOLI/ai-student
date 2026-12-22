@@ -57,7 +57,8 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Upload progress, cancellation, retry and recovery messaging reviewed.
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
-- [ ] Fresh install from a clean Windows account documented and repeated.\n- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
+- [ ] Fresh install from a clean Windows account documented and repeated.
+- [ ] Add a browser-level end-to-end test for the core learner loop; current web CI validates typecheck and production build but not browser interactions.
 
 ## Known product limitations that must remain visible
 
@@ -67,7 +68,16 @@ A release may be described as 99% ready only when every P0 gate below has passin
 4. OCR and transcription can be incomplete or incorrect; original media and documents remain authoritative.
 5. Current JSON-backed session stores are local single-user persistence, not a transactional multi-user database. Concurrent-write behavior needs explicit testing before multi-user deployment.
 
-## Security automation\n\n- CodeQL analysis for JavaScript/TypeScript and Python, on pull requests, main pushes and weekly schedule.\n- npm audit for the locked frontend dependency graph.\n- pip-audit for base, development, optional ML and OCR Python requirements.\n- GitHub Dependency Review is not yet available because the repository Dependency Graph is disabled; the npm/pip audits provide the current vulnerability gate until that setting is enabled.\n\n## Current implementation milestones
+## Security automation
+
+- Temporary accepted exception: Pillow 13.0.0 still has CVE-2026-137940; upstream lists it as fixed in the not-yet-released 13.1.0 line. The OCR flow processes FFmpeg-generated JPEG keyframes, not user-supplied TIFF files; the audit excludes only this documented CVE until the patched Pillow release is published. Track: https://github.com/advisories/GHSA-rr9w-vmjp-9cg9
+
+- CodeQL analysis for JavaScript/TypeScript and Python, on pull requests, main pushes and weekly schedule.
+- npm audit for the locked frontend dependency graph.
+- pip-audit for base, development, optional ML and OCR Python requirements.
+- GitHub Dependency Review is not yet available because the repository Dependency Graph is disabled; the npm/pip audits provide the current vulnerability gate until that setting is enabled.
+
+## Current implementation milestones
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
