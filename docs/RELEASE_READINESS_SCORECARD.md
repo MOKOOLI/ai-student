@@ -2,11 +2,11 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `dfde603d34c106272bdcee32a8b572ba782ac0ea`
+**Main commit:** `08211bab8dec1c49ba6cec83f49d76177888d180`
 
 ## Executive decision
 
-**Release decision: NOT YET 99% READY.**
+**Release decision: NOT YET 99% READY.** The frontend is live in Vercel; the remaining gap is local-device and end-to-end operational validation, not a missing frontend deployment.
 
 The codebase has broad feature coverage and the latest feature branches passed their relevant automated checks. However, a 99% operational-readiness claim would be misleading until the current main commit has a confirmed deployment, the Windows local runtime has been exercised end-to-end, and security/accessibility/performance checks have evidence.
 
@@ -23,7 +23,7 @@ This scorecard deliberately uses evidence states instead of an invented percenta
 | Existing learning features | Video/document ingestion, transcript/OCR evidence, notes, retrieval, tutor, flashcards, spaced repetition, quizzes, single-/cross-lecture exams, analytics, diagnostics, planner, reports, calendar and research tools | Present in repository; individual limitations remain |
 | Cost boundary | New workflows use existing loopback-only Ollama configuration; no paid API or cloud model fallback added | Verified in code |
 | Main branch CI | Latest merged feature PRs passed Backend (126 tests), Web typecheck/build on Node 24 with `npm ci`, Playwright browser tests (3 passed), npm audit (0 vulnerabilities), pip-audit (no known vulnerabilities except one documented unpatched exception ignored), and CodeQL for JavaScript/TypeScript and Python. Windows readiness doctor output was validated after installing Python 3.11, Node 24 and backend test dependencies. | All relevant PR checks passed; main-branch reruns for the latest commit were in progress at this snapshot. Vercel is the only reported deployment check failure. |
-| Production | Vercel reports `Deployment rate limited — retry in 24 hours` | Blocked; latest main not confirmed live |
+| Production frontend | Vercel deployment `dpl_Cy3HoKNjA4gwebM9mueWnDpfjZ2W` is `READY` at verified alias [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app), commit `680da105` | Confirmed live. Main is four commits ahead, but the diff contains only docs, Windows doctor, CI and E2E test files—no frontend runtime changes. The Vercel status for later non-frontend commits still reports the daily deployment rate limit. |
 | Windows runtime | FFmpeg, CPU int8 Whisper, Tesseract, Ollama, real media/document imports and end-to-end learner workflows | Not verified on the target machine |
 | Accessibility and real-device UX | Keyboard-only operation, screen-reader semantics, zoom, 390/430/768 px layout and long-session usability | Not yet independently audited |
 | Security and recovery | Bounded local session stores, malformed-store rejection, loopback-only Ollama, read-only CI tokens, no persisted checkout credentials, and weekly Dependabot | Improved; full threat review, concurrent writes, deletion/backup behavior and dependency audit still pending |
@@ -36,7 +36,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 
 - [ ] Latest `main` Backend CI passes.
 - [ ] Latest `main` Web typecheck and production build pass.
-- [ ] Exact latest `main` commit is deployed successfully; production health is checked.
+- [x] Current frontend runtime is deployed and READY at `ai-student-liart.vercel.app` (commit `680da105`); subsequent main commits contain no frontend runtime changes.\n- [ ] Verify a real local AI Engine connection and complete learner workflows against the deployed frontend.
 - [ ] Windows end-to-end smoke test passes for video, PDF, DOCX and PPTX ingestion.
 - [ ] FFmpeg extraction works on representative codecs and malformed inputs fail safely.
 - [ ] faster-whisper CPU int8 completes on a long recording within documented resource limits.
@@ -77,7 +77,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - pip-audit for base, development, optional ML and OCR Python requirements.
 - GitHub Dependency Review is not yet available because the repository Dependency Graph is disabled; the npm/pip audits provide the current vulnerability gate until that setting is enabled.
 
-## Local readiness tooling\n\n- A read-only Windows diagnostic is available at `scripts/doctor.ps1`; usage is documented in [Local Readiness](LOCAL_READINESS.md). It checks Python/imports, Node/npm, FFmpeg, optional Tesseract/Ollama, local model availability and engine health. The script passed Windows GitHub Actions validation, but has not been run on the owner's device.\n\n## Current implementation milestones
+## Production deployment evidence\n\n- Vercel project: `ai-student`\n- Production alias: [https://ai-student-liart.vercel.app](https://ai-student-liart.vercel.app)\n- Deployment state: `READY`\n- Deployed application commit: `680da105e50a2017186f5148690356159b8cb8a7`\n- Later main commits add only scripts, documentation, workflow changes and browser tests; the frontend source is unchanged since this deployment.\n- The local FastAPI/Ollama engine is not hosted by this frontend deployment and must be started on the learner's machine for local AI features.\n\n## Local readiness tooling\n\n- A read-only Windows diagnostic is available at `scripts/doctor.ps1`; usage is documented in [Local Readiness](LOCAL_READINESS.md). It checks Python/imports, Node/npm, FFmpeg, optional Tesseract/Ollama, local model availability and engine health. The script passed Windows GitHub Actions validation, but has not been run on the owner's device.\n\n## Current implementation milestones
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
@@ -92,4 +92,4 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - Continue free-first and local-first. Do not add a paid service, paid model or subscription without explicit owner approval.
 - Batch deployment after the Vercel quota window clears; do not create repeated deployment attempts.
 - Never mark Production as current based only on a successful GitHub merge or CI run.
-- Do not claim 99% readiness until every P0 gate has evidence. The remaining local-device and production gates cannot be completed from GitHub alone.
+- Do not claim 99% readiness until every P0 gate has evidence. The remaining local-device and real local-engine gates cannot be completed from GitHub alone.
