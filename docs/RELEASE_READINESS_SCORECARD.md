@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-22  
 **Repository:** MOKOOLI/ai-student  
-**Main commit:** `5f13f22193e156fbc56328135b2066c0a039b9a6`
+**Main commit:** `b476825f645541df3de4c583c62f5cc1b052804f`
 
 ## Executive decision
 
@@ -67,11 +67,15 @@ A release may be described as 99% ready only when every P0 gate below has passin
 4. OCR and transcription can be incomplete or incorrect; original media and documents remain authoritative.
 5. Current JSON-backed session stores are local single-user persistence, not a transactional multi-user database. Concurrent-write behavior needs explicit testing before multi-user deployment.
 
-## Current implementation milestones
+## Security automation\n\n- CodeQL analysis for JavaScript/TypeScript and Python, on pull requests, main pushes and weekly schedule.\n- npm audit for the locked frontend dependency graph.\n- pip-audit for base, development, optional ML and OCR Python requirements.\n- GitHub Dependency Review is not yet available because the repository Dependency Graph is disabled; the npm/pip audits provide the current vulnerability gate until that setting is enabled.\n\n## Current implementation milestones
 
 - PR #20: https://github.com/MOKOOLI/ai-student/pull/20
 - PR #21: https://github.com/MOKOOLI/ai-student/pull/21
-- PR #22: https://github.com/MOKOOLI/ai-student/pull/22\n- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)\n- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)\n- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)\n- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
+- PR #22: https://github.com/MOKOOLI/ai-student/pull/22
+- PR #23: https://github.com/MOKOOLI/ai-student/pull/23 (this scorecard)
+- PR #25: https://github.com/MOKOOLI/ai-student/pull/25 (Node 24 CI migration)
+- PR #27: https://github.com/MOKOOLI/ai-student/pull/27 (CI permissions and Dependabot)
+- PR #38: https://github.com/MOKOOLI/ai-student/pull/38 (npm lockfile and deterministic install)
 
 ## Release policy
 
