@@ -647,16 +647,20 @@ export default function Home() {
     setTargetedReviewEvidence([]);
     try {
       const selectedJobIds = jobIds.slice(0, 20);
-      const results = await Promise.all(selectedJobIds.map(async (jobId) => {
+      const results = await Promise.allSettled(selectedJobIds.map(async (jobId) => {
         const response = await fetch(`${API}/api/v1/videos/${jobId}/knowledge-graph?max_concepts=120`);
         if (!response.ok) throw new Error(await readError(response));
         const data = await response.json() as { nodes: Array<{ label: string; evidence: Array<Omit<TargetedReviewEvidence, "job_id">> }> };
         const node = data.nodes.find((item) => item.label.trim().toLocaleLowerCase() === label.trim().toLocaleLowerCase());
         return (node?.evidence || []).map((item) => ({ ...item, job_id: jobId }));
       }));
-      const evidence = results.flat().sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
+      const evidence = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+      const failedLectures = results.filter((result) => result.status === "rejected").length;
+      evidence.sort((a, b) => a.job_id.localeCompare(b.job_id) || a.timestamp_seconds - b.timestamp_seconds);
       setTargetedReviewEvidence(evidence);
-      setNotice(evidence.length ? `Found ${evidence.length} source moments for ${label} across ${selectedJobIds.length} lectures.` : `No exact-label source moments were found for ${label}.`);
+      setNotice(evidence.length
+        ? `Found ${evidence.length} source moments for ${label} across ${selectedJobIds.length - failedLectures} readable lectures.${failedLectures ? ` ${failedLectures} lecture(s) could not be checked.` : ""}`
+        : `No exact-label source moments were found for ${label}.${failedLectures ? ` ${failedLectures} lecture(s) could not be checked.` : ""}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load source moments for targeted review.");
     } finally {
