@@ -49,6 +49,9 @@ type LibraryTutorEvidence = { evidence_id: string; job_id: string; source: strin
 type LibraryExamQuestion = { question_id: string; question: string; options: string[]; evidence_ids: string[] };
 type LibraryExam = { session_id: string; difficulty: string; question_count: number; lecture_count: number; lecture_ids: string[]; questions: LibraryExamQuestion[]; model: string; limitation: string };
 type LibraryExamResult = { is_correct: boolean; correct_answer: string; explanation: string; evidence: Array<{evidence_id:string;job_id:string;source:string;timestamp_seconds:number;text:string}> };
+type PracticeEvidence = { evidence_id: string; job_id: string; source: string; timestamp_seconds: number; text: string; matched_terms: string[] };
+type PracticeAttempt = { learner_step: string; feedback: string; submitted_at?: string };
+
 
 type KnowledgeNode = { id: string; label: string; mentions: number; sources: string[]; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
 type KnowledgeEdge = { id: string; source: string; target: string; relation: string; weight: number; evidence: { timestamp_seconds: number; source: string; text: string; frame?: string | null }[] };
@@ -165,6 +168,15 @@ export default function Home() {
   const [libraryTutorMessages, setLibraryTutorMessages] = useState<TutorMessage[]>([]);
   const [libraryTutorEvidence, setLibraryTutorEvidence] = useState<LibraryTutorEvidence[]>([]);
   const [libraryTutorScope, setLibraryTutorScope] = useState<{processed_lecture_count:number;available_lecture_count:number;skipped_lecture_count:number} | null>(null);
+  const [practiceQuestion, setPracticeQuestion] = useState("");
+  const [practiceSessionId, setPracticeSessionId] = useState("");
+  const [practiceActiveQuestion, setPracticeActiveQuestion] = useState("");
+  const [practiceHint, setPracticeHint] = useState("");
+  const [practiceEvidence, setPracticeEvidence] = useState<PracticeEvidence[]>([]);
+  const [practiceStepInput, setPracticeStepInput] = useState("");
+  const [practiceAttempts, setPracticeAttempts] = useState<PracticeAttempt[]>([]);
+  const [practiceSolution, setPracticeSolution] = useState("");
+
   const [libraryExam, setLibraryExam] = useState<LibraryExam | null>(null);
   const [libraryExamDifficulty, setLibraryExamDifficulty] = useState("medium");
   const [libraryExamCount, setLibraryExamCount] = useState(5);
@@ -874,6 +886,85 @@ export default function Home() {
     }
   }
 
+
+  async function startLibraryPractice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!practiceQuestion.trim()) return;
+    setBusy("practice-start");
+    setError("");
+    setPracticeSessionId("");
+    setPracticeHint("");
+    setPracticeEvidence([]);
+    setPracticeAttempts([]);
+    setPracticeSolution("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: practiceQuestion.trim(), max_lectures: 30 }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setPracticeSessionId(data.session_id);
+      setPracticeActiveQuestion(data.question || practiceQuestion.trim());
+      setPracticeHint(data.hint);
+      setPracticeEvidence(data.evidence || []);
+      setNotice("Practice started with " + (data.evidence || []).length + " source excerpts from local lectures.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not start source-grounded practice.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function submitLibraryPracticeStep(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!practiceSessionId || !practiceStepInput.trim()) return;
+    setBusy("practice-step");
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/step", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: practiceSessionId, learner_step: practiceStepInput.trim() }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setPracticeAttempts((current) => [...current, {
+        learner_step: practiceStepInput.trim(),
+        feedback: data.feedback,
+      }]);
+      setPracticeStepInput("");
+      setPracticeSolution("");
+      setNotice("Your intermediate step was reviewed against the selected lecture evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not review this step.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function revealLibraryPracticeSolution() {
+    if (!practiceSessionId || practiceAttempts.length === 0) return;
+    setBusy("practice-solution");
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/solution", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: practiceSessionId }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setPracticeSolution(data.solution);
+      setNotice("Worked explanation generated from the saved local evidence.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not reveal the worked explanation.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function generateLibraryExam() {
     setBusy("library-exam");
     setError("");
@@ -1381,6 +1472,47 @@ export default function Home() {
           {libraryTutorMessages.length > 0 && <div className="tutor-messages">{libraryTutorMessages.map((message, index) => <article className={message.role === "user" ? "tutor-message user" : "tutor-message assistant"} key={index}><b>{message.role === "user" ? "YOU" : "LIBRARY TUTOR"}</b><p>{message.content}</p></article>)}</div>}
           {libraryTutorEvidence.length > 0 && <div className="tutor-evidence"><b>LECTURE EVIDENCE · {libraryTutorEvidence.length} EXCERPTS</b>{libraryTutorEvidence.map((item) => <button type="button" key={item.evidence_id} disabled={job?.job_id !== item.job_id} onClick={() => seek(item.timestamp_seconds)}><span>{item.evidence_id} · Lecture {item.job_id.slice(0, 8)} · {timecode(item.timestamp_seconds)} · {item.source}{job?.job_id === item.job_id ? "" : " · open this lecture to jump"}</span><small>{item.text} · Matched: {item.matched_terms.join(", ")}</small></button>)}</div>}
           <p className="search-footnote">Requires Ollama running locally. Retrieval is keyword-based and may miss synonyms or related wording; verify important claims against the original lectures. No cloud model is used.</p>
+        </section>
+
+        <section className="panel practice-panel">
+          <div className="timeline-head">
+            <div><h3>Study Practice Studio</h3><p>Work through a problem one step at a time. The local tutor gives a starting hint, reviews your reasoning, and reveals a worked explanation only after you try.</p></div>
+            <span className="step-label">SOCRATIC · SOURCE-LINKED</span>
+          </div>
+          <form className="lecture-search" onSubmit={startLibraryPractice}>
+            <input aria-label="Practice problem" value={practiceQuestion} onChange={(event) => setPracticeQuestion(event.target.value)} placeholder="Describe a problem or concept to work through…" maxLength={1000} />
+            <button type="submit" disabled={!practiceQuestion.trim() || !!busy}>{busy === "practice-start" ? "Finding evidence…" : practiceSessionId ? "Start a new practice" : "Start guided practice"}</button>
+          </form>
+          {practiceSessionId && <>
+            <div className="practice-stage">
+              <span>YOUR PROBLEM</span>
+              <p>{practiceActiveQuestion}</p>
+              <span>STARTING HINT</span>
+              <p>{practiceHint}</p>
+            </div>
+            {practiceAttempts.map((attempt, index) => <article className="practice-attempt" key={index}>
+              <b>YOUR STEP {index + 1}</b><p>{attempt.learner_step}</p>
+              <b>LOCAL TUTOR FEEDBACK</b><p>{attempt.feedback}</p>
+            </article>)}
+            {!practiceSolution && <form className="practice-step-form" onSubmit={submitLibraryPracticeStep}>
+              <label htmlFor="practice-step-input">Write your next intermediate step</label>
+              <textarea id="practice-step-input" value={practiceStepInput} onChange={(event) => setPracticeStepInput(event.target.value)} maxLength={2000} rows={3} placeholder="Show the reasoning you would try next…" />
+              <div className="practice-actions">
+                <button type="submit" disabled={!practiceStepInput.trim() || !!busy || practiceAttempts.length >= 8}>{busy === "practice-step" ? "Reviewing your step…" : "Submit intermediate step"}</button>
+                <button type="button" className="practice-secondary" disabled={practiceAttempts.length === 0 || !!busy} onClick={revealLibraryPracticeSolution}>{busy === "practice-solution" ? "Preparing explanation…" : "Reveal worked explanation"}</button>
+              </div>
+              <small>At least one attempt is required before the worked explanation becomes available. Up to eight intermediate steps per session.</small>
+            </form>}
+            {practiceSolution && <article className="practice-solution"><b>WORKED EXPLANATION</b><p>{practiceSolution}</p></article>}
+            {practiceEvidence.length > 0 && <div className="tutor-evidence">
+              <b>SOURCE EVIDENCE · {practiceEvidence.length} EXCERPTS</b>
+              {practiceEvidence.map((item) => <button type="button" key={item.evidence_id} disabled={job?.job_id !== item.job_id} onClick={() => seek(item.timestamp_seconds)}>
+                <span>{item.evidence_id} · Lecture {item.job_id.slice(0, 8)} · {timecode(item.timestamp_seconds)} · {item.source}{job?.job_id === item.job_id ? "" : " · open this lecture to jump"}</span>
+                <small>{item.text} · Matched: {item.matched_terms.join(", ")}</small>
+              </button>)}
+            </div>}
+          </>}
+          <p className="search-footnote">Requires local Ollama and matching transcript/OCR evidence. Retrieval is keyword-based and may miss related wording. AI feedback and worked explanations are not independently validated; check them against the cited lecture moments. No cloud model is used.</p>
         </section>
         <section className="panel learner-analytics-panel">
           <div className="timeline-head">
