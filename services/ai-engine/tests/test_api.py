@@ -2131,3 +2131,78 @@ def test_library_study_plan_validates_limits(client):
     assert client.get("/api/v1/study-plan?days=0").status_code == 422
     assert client.get("/api/v1/study-plan?minutes_per_day=5").status_code == 422
     assert client.get("/api/v1/study-plan?max_jobs=0").status_code == 422
+
+
+def test_learning_report_exports_markdown_with_source_traceability(client, monkeypatch):
+    monkeypatch.setattr(main, "get_learner_learning_analytics", lambda **kwargs: {
+        "processed_lecture_count": 1,
+        "available_lecture_count": 1,
+        "summary": {
+            "flashcards": 2,
+            "due_flashcards": 1,
+            "quiz_attempts": 2,
+            "incorrect_quiz_attempts": 1,
+            "exam_attempts": 1,
+            "incorrect_exam_attempts": 0,
+        },
+        "limitations": ["Activity is not mastery."],
+    })
+    monkeypatch.setattr(main, "get_learning_diagnostics", lambda **kwargs: {
+        "diagnostics": [{
+            "label": "Cell | cycle",
+            "signal": "repeated_retrieval_errors",
+            "confidence": "limited",
+            "coverage": {
+                "lecture_count": 1,
+                "flashcard_count": 2,
+                "job_ids": ["a" * 32],
+            },
+            "evidence_counts": {
+                "incorrect_quiz_attempts": 1,
+                "incorrect_ai_exam_attempts": 0,
+                "due_flashcards": 1,
+            },
+            "interpretation": "Observed difficulty.",
+            "recommended_actions": ["Review source"],
+        }],
+        "limitations": ["No mastery score."],
+    })
+    monkeypatch.setattr(main, "get_library_adaptive_study_plan", lambda **kwargs: {
+        "horizon_days": 7,
+        "minutes_per_day": 30,
+        "processed_lecture_count": 1,
+        "available_lecture_count": 1,
+        "scheduled": {"due_flashcards": 1, "quiz_retries": 1, "ai_exam_retries": 0, "new_flashcards": 0},
+        "days": [{
+            "day_number": 1,
+            "date": "2026-12-22",
+            "estimated_minutes": 6,
+            "capacity_minutes": 30,
+            "tasks": [{
+                "title": "Review due flashcards",
+                "item_count": 1,
+                "estimated_minutes": 2,
+                "job_id": "a" * 32,
+                "source_ids": ["card-1"],
+            }],
+        }],
+        "skipped_lectures": [],
+        "limitations": ["Time estimates are heuristic."],
+    })
+
+    response = client.get("/api/v1/learning-report")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert 'attachment; filename="ai-student-learning-report.md"' in response.headers["content-disposition"]
+    report = response.text
+    assert "# AI Student — Learning Report" in report
+    assert "Cell \\| cycle" in report
+    assert "Source lecture IDs" in report
+    assert "card-1" in report
+    assert "No mastery score." in report
+    assert report.count("\n") > 10
+
+
+def test_learning_report_validates_export_limits(client):
+    assert client.get("/api/v1/learning-report?days=0").status_code == 422
+    assert client.get("/api/v1/learning-report?max_concepts=1").status_code == 422
