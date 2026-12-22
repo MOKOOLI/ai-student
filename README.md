@@ -126,7 +126,7 @@ Whisper downloads its model the first time it is used. Tesseract OCR also requir
 Open a second PowerShell window at the repository root:
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
