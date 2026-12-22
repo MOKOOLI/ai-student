@@ -59,7 +59,7 @@ A release may be described as 99% ready only when every P0 gate below has passin
 - [ ] Long-running local inference, memory use and thermal behavior measured.
 - [ ] Backup/export and user-controlled deletion behavior documented.
 - [ ] Fresh install from a clean Windows account documented and repeated.
-- [x] Add a browser-level end-to-end test for the core learner loop; two Playwright Chromium smoke tests passed on PR #46 and the merged frontend commit.
+- [x] Browser-level smoke tests cover homepage/workspace rendering and lecture-upload gating; two Playwright Chromium tests passed on PR #46. The full multi-step learner loop remains untested.
 
 ## Explicit security exception
 
