@@ -1,5 +1,7 @@
 # AI Student
 
+**Production frontend:** [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app) — Vercel deployment READY at commit `680da105`. Local FastAPI/Ollama features still require the local engine.
+
 **AI Student** is a local-first, multimodal learning companion for a global audience. It turns lectures, recordings, documents and research material into structured, searchable knowledge and active learning workflows.
 
 ## Product decisions
