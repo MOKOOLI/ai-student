@@ -74,6 +74,8 @@ type ResearchPage = { page_number: number; text: string; character_count: number
 type ResearchDocumentContent = { metadata: ResearchDocument; pages: ResearchPage[]; sections: ResearchSection[]; cloud_processing: boolean };
 
 type LearningAnalytics = { processed_lecture_count: number; available_lecture_count: number; summary: { flashcards: number; review_events: number; due_flashcards: number; quiz_attempts: number; incorrect_quiz_attempts: number; exam_attempts: number; incorrect_exam_attempts: number }; concepts: LearningConceptSignal[]; skipped_lectures: { job_id: string; reason: string; detail: string }[]; limitations: string[] };
+type LearningDiagnostic = { concept_id: string; label: string; signal: string; confidence: string; evidence_counts: { quiz_attempts: number; incorrect_quiz_attempts: number; ai_exam_attempts: number; incorrect_ai_exam_attempts: number; review_events: number; due_flashcards: number; positive_review_ratings: number }; interpretation: string; recommended_actions: string[] };
+type LearningDiagnostics = { processed_lecture_count: number; available_lecture_count: number; diagnostic_count: number; diagnostics: LearningDiagnostic[]; cloud_processing: boolean; limitations: string[] };
 
 type StudyPlan = {
   progress: { total_flashcards: number; due_flashcards: number; new_flashcards: number; missed_quiz_questions: number; missed_ai_exam_questions: number };
@@ -145,6 +147,7 @@ export default function Home() {
   const [includeResearchInTutor, setIncludeResearchInTutor] = useState(false);
   const [knowledgeGraph, setKnowledgeGraph] = useState<KnowledgeGraph | null>(null);
   const [learningAnalytics, setLearningAnalytics] = useState<LearningAnalytics | null>(null);
+  const [learningDiagnostics, setLearningDiagnostics] = useState<LearningDiagnostics | null>(null);
   const [targetedReviewLabel, setTargetedReviewLabel] = useState("");
   const [targetedReviewEvidence, setTargetedReviewEvidence] = useState<TargetedReviewEvidence[]>([]);
   const [researchFile, setResearchFile] = useState<File | null>(null);
@@ -700,6 +703,22 @@ export default function Home() {
     }
   }
 
+  async function loadLearningDiagnostics() {
+    setBusy("learning-diagnostics");
+    setError("");
+    try {
+      const response = await fetch(`${API}/api/v1/learning-diagnostics?max_jobs=50&max_concepts=100`);
+      if (!response.ok) throw new Error(await readError(response));
+      const data = await response.json();
+      setLearningDiagnostics(data);
+      setNotice(`Diagnostics refreshed: ${data.diagnostic_count} concepts with recorded learning signals.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load learning diagnostics.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function askPersonalTutor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!job || !tutorQuestion.trim()) return;
@@ -878,7 +897,7 @@ export default function Home() {
               <button type="button" disabled={!!busy} onClick={buildResearchKnowledgeGraph}>{busy === "research-knowledge-graph" ? "Mapping sources…" : researchKnowledgeGraph ? "Refresh graph" : "Build cross-source graph"}</button>
             </div>
             {researchKnowledgeGraph && <>
-              <div className="kg-metrics">
+            <div className="kg-metrics">
                 <span><b>{researchKnowledgeGraph.concept_count}</b> terms</span>
                 <span><b>{researchKnowledgeGraph.cross_source_concept_count}</b> shared across source types</span>
                 <span><b>{researchKnowledgeGraph.processed_lecture_count + researchKnowledgeGraph.processed_document_count + researchKnowledgeGraph.processed_office_document_count}</b> sources scanned</span>
@@ -1160,6 +1179,7 @@ export default function Home() {
           <div className="timeline-head">
             <div><h3>My Learning Intelligence</h3><p>Observed review and quiz signals aggregated across your local lecture library.</p></div>
             <button type="button" disabled={!!busy} onClick={loadLearningAnalytics}>{busy === "learning-analytics" ? "Analyzing…" : learningAnalytics ? "Refresh analytics" : "Analyze my learning"}</button>
+            <button type="button" disabled={!!busy} onClick={loadLearningDiagnostics}>{busy === "learning-diagnostics" ? "Checking…" : learningDiagnostics ? "Refresh diagnostics" : "Run learning diagnostics"}</button>
           </div>
           {learningAnalytics ? <>
             <div className="plan-metrics analytics-metrics">
@@ -1167,6 +1187,7 @@ export default function Home() {
               <div><strong>{learningAnalytics.summary.due_flashcards}</strong><small>Due reviews</small></div>
               <div><strong>{learningAnalytics.summary.incorrect_quiz_attempts + learningAnalytics.summary.incorrect_exam_attempts}</strong><small>Incorrect answers</small></div>
             </div>
+
             <div className="kg-metrics">
               <span><b>{learningAnalytics.summary.flashcards}</b> cards</span>
               <span><b>{learningAnalytics.summary.review_events}</b> review records</span>
@@ -1184,6 +1205,16 @@ export default function Home() {
             {learningAnalytics.skipped_lectures.length > 0 && <p className="search-footnote">{learningAnalytics.skipped_lectures.length} lecture folders were skipped because their saved learning data could not be read.</p>}
             <ul className="kg-limitations">{learningAnalytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
           </> : <p className="search-footnote">This analyzes local saved progress only. Select Analyze my learning to aggregate signals across lectures.</p>}
+          {learningDiagnostics && <div className="study-guide-output">
+          <div className="study-guide-toolbar"><span>LEARNING DIAGNOSTICS · {learningDiagnostics.diagnostic_count} CONCEPTS</span><span>Evidence-based · No mastery score</span></div>
+          {learningDiagnostics.diagnostics.length ? <div className="analytics-concept-list">{learningDiagnostics.diagnostics.map((item) => <article className="analytics-concept" key={item.concept_id}>
+            <div><b>{item.label}</b><small>{item.confidence.replaceAll("_", " ")} activity sample · {item.evidence_counts.quiz_attempts + item.evidence_counts.ai_exam_attempts} quiz/exam attempts · {item.evidence_counts.review_events} reviews</small></div>
+            <span className={item.signal === "repeated_retrieval_errors" || item.signal === "mixed_signals" ? "analytics-tag attention" : "analytics-tag"}>{item.signal.replaceAll("_", " ")}</span>
+            <p>{item.interpretation}</p>
+            <ul>{item.recommended_actions.map((action) => <li key={action}>{action}</li>)}</ul>
+          </article>)}</div> : <p className="search-empty">No concept-level evidence is available yet. Complete a quiz or flashcard review first.</p>}
+          <ul className="kg-limitations">{learningDiagnostics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </div>}
         </section>
         {error && <div className="error-banner" role="alert"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>Dismiss</button></div>}
         {notice && <p className="notice-line"><span>ⓘ</span> {notice}</p>}
