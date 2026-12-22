@@ -1631,6 +1631,20 @@ class LibraryTutorRequest(BaseModel):
     max_lectures: int = Field(default=50, ge=1, le=100)
 
 
+class LibraryPracticeStartRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    max_lectures: int = Field(default=30, ge=1, le=100)
+
+
+class LibraryPracticeStepRequest(BaseModel):
+    session_id: str = Field(min_length=32, max_length=32)
+    learner_step: str = Field(min_length=1, max_length=2000)
+
+
+class LibraryPracticeSolutionRequest(BaseModel):
+    session_id: str = Field(min_length=32, max_length=32)
+
+
 def _build_lecture_quiz(job_id: str, limit: int) -> list[dict[str, Any]]:
     cards = generate_extractive_flashcards(job_id, limit=100)["cards"]
     unique_answers = sorted({str(card["answer"]).strip() for card in cards if str(card["answer"]).strip()}, key=str.casefold)
@@ -3847,6 +3861,280 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
         "skipped_lecture_count": skipped_lectures,
         "cloud_processing": False,
         "limitation": "Answers use keyword-retrieved transcript/OCR excerpts from recent local lectures. Retrieval can miss synonyms and relevant passages; verify important claims against each original lecture.",
+    }
+
+
+
+def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
+    path = DATA_ROOT / "library_practice_sessions.json"
+    try:
+        if not path.is_file():
+            return {}
+        if path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Practice session store exceeds 5 MiB.")
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict) or len(value) > 100:
+            raise ValueError("Practice session store must contain at most 100 sessions.")
+        for session_id, session in value.items():
+            if (
+                not isinstance(session_id, str) or len(session_id) != 32
+                or not isinstance(session, dict)
+                or not isinstance(session.get("evidence"), list)
+                or not isinstance(session.get("attempts", []), list)
+            ):
+                raise ValueError("Practice session has an invalid shape.")
+        return value
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved practice sessions are invalid.") from exc
+
+
+def _collect_library_practice_evidence(question: str, max_lectures: int) -> tuple[list[dict[str, Any]], int, int]:
+    import re
+
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+        "for", "from", "how", "i", "in", "is", "it", "of", "on", "or", "that",
+        "the", "this", "to", "was", "what", "when", "where", "which", "who",
+        "why", "with", "ی", "و", "از", "به", "در", "را", "که", "چی", "چه",
+        "چگونه", "چرا", "است", "هست", "برای", "این", "آن", "یک", "های",
+    }
+    tokens = [
+        token.casefold()
+        for token in re.findall(r"[^\W_]+", question, flags=re.UNICODE)
+        if len(token) > 1 and token.casefold() not in stop_words
+    ]
+    if not tokens:
+        raise HTTPException(status_code=400, detail="Please include a meaningful topic word.")
+
+    candidates = []
+    if JOB_DIR.is_dir():
+        for folder in JOB_DIR.iterdir():
+            if folder.is_dir() and any(
+                source.suffix.lower() in ALLOWED_EXTENSIONS
+                for source in folder.glob("source.*")
+            ):
+                candidates.append(folder)
+    candidates.sort(key=lambda folder: folder.stat().st_mtime, reverse=True)
+    selected = candidates[:max_lectures]
+    evidence: list[dict[str, Any]] = []
+    skipped = 0
+    for folder in selected:
+        for filename, collection, source_name in (
+            ("transcript.json", "segments", "speech transcript"),
+            ("ocr.json", "results", "slide OCR"),
+        ):
+            path = folder / filename
+            if not path.is_file():
+                continue
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                records = stored.get(collection, [])
+                if not isinstance(records, list):
+                    raise ValueError("Invalid evidence collection.")
+                for record in records:
+                    if not isinstance(record, dict):
+                        continue
+                    content = str(record.get("text", "")).strip()
+                    matched = sorted({token for token in tokens if token in content.casefold()})
+                    if not matched:
+                        continue
+                    timestamp = float(record.get("start", record.get("timestamp_seconds", 0)) or 0)
+                    evidence.append({
+                        "job_id": folder.name,
+                        "source": source_name,
+                        "timestamp_seconds": timestamp,
+                        "text": content[:1800],
+                        "matched_terms": matched,
+                    })
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                skipped += 1
+    evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["job_id"], item["timestamp_seconds"]))
+    evidence = evidence[:16]
+    for index, item in enumerate(evidence, start=1):
+        item["evidence_id"] = f"P{index}"
+    return evidence, len(selected), skipped
+
+
+def _run_practice_prompt(prompt: str) -> tuple[str, str]:
+    base_url, model = _local_ollama_config()
+    request = urllib.request.Request(
+        f"{base_url}/api/generate",
+        data=json.dumps({
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "options": {"temperature": 0.1},
+        }).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Local Ollama returned HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Local Ollama is unavailable. Start it and verify the configured model.") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Local Ollama returned an invalid response.") from exc
+    answer = str(result.get("response", "")).strip()
+    if not answer:
+        raise HTTPException(status_code=502, detail="Local practice model returned an empty response.")
+    return answer, model
+
+
+def _practice_evidence_text(evidence: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        f"[{item['evidence_id']} | lecture {item['job_id']} | {item['timestamp_seconds']:.1f}s | {item['source']}] {item['text']}"
+        for item in evidence
+    )
+
+
+@app.post("/api/v1/library/practice")
+def start_library_practice(payload: LibraryPracticeStartRequest) -> dict[str, Any]:
+    """Start a staged, source-grounded problem-solving session with one local hint."""
+    question = payload.question.strip()
+    evidence, processed_count, skipped_count = _collect_library_practice_evidence(
+        question, payload.max_lectures
+    )
+    if not evidence:
+        raise HTTPException(
+            status_code=409,
+            detail="No matching lecture evidence was found. No practice prompt was generated.",
+        )
+    evidence_text = _practice_evidence_text(evidence)
+    prompt = (
+        "You are a Socratic study coach. Use ONLY the supplied local lecture excerpts. "
+        "Give one short orienting hint that helps the learner begin reasoning. Do NOT give "
+        "the final answer, a worked solution, or the decisive conclusion. Ask the learner "
+        "to write the first intermediate step in their own words. If the excerpts do not "
+        "support the problem, say what evidence is missing instead of using outside knowledge. "
+        "Do not invent facts, citations, lecture IDs or timestamps. Reply in the learner's language.\n\n"
+        f"PROBLEM:\n{question}\n\nSOURCE EXCERPTS:\n{evidence_text}"
+    )
+    hint, model = _run_practice_prompt(prompt)
+    session_id = uuid.uuid4().hex
+    sessions = _read_library_practice_sessions()
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    sessions[session_id] = {
+        "session_id": session_id,
+        "question": question,
+        "stage": "awaiting_step",
+        "hint": hint,
+        "evidence": evidence,
+        "attempts": [],
+        "model": model,
+        "created_at": now,
+        "updated_at": now,
+    }
+    sessions = dict(list(sessions.items())[-100:])
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    store_path = DATA_ROOT / "library_practice_sessions.json"
+    store_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "session_id": session_id,
+        "stage": "awaiting_step",
+        "hint": hint,
+        "question": question,
+        "evidence": evidence,
+        "processed_lecture_count": processed_count,
+        "skipped_lecture_count": skipped_count,
+        "model": model,
+        "cloud_processing": False,
+        "limitation": "Hints and feedback are locally AI-generated and evidence-bounded, but are not independently validated solutions. Verify reasoning against the cited source moments.",
+    }
+
+
+@app.post("/api/v1/library/practice/step")
+def submit_library_practice_step(payload: LibraryPracticeStepRequest) -> dict[str, Any]:
+    """Evaluate an intermediate learner step without immediately revealing the solution."""
+    sessions = _read_library_practice_sessions()
+    session = sessions.get(payload.session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Practice session was not found.")
+    attempts = session.get("attempts", [])
+    if len(attempts) >= 8:
+        raise HTTPException(status_code=409, detail="This practice session reached its eight-step limit.")
+    evidence = session.get("evidence", [])
+    if not evidence:
+        raise HTTPException(status_code=409, detail="This practice session has no saved source evidence.")
+    latest_step = payload.learner_step.strip()
+    prompt = (
+        "You are a Socratic study coach. Evaluate the learner's latest intermediate step using "
+        "ONLY the supplied lecture excerpts. Identify what is supported, what is missing, and "
+        "one specific next reasoning move. Do NOT reveal the final answer or a complete worked "
+        "solution. If the step is unsupported by the excerpts, say so clearly. Do not infer "
+        "correctness beyond the evidence. Reply in the learner's language.\n\n"
+        f"PROBLEM:\n{session.get('question', '')}\n\nPREVIOUS STEPS:\n"
+        + "\n".join(str(item.get("learner_step", "")) for item in attempts)
+        + f"\n\nLATEST LEARNER STEP:\n{latest_step}\n\nSOURCE EXCERPTS:\n"
+        + _practice_evidence_text(evidence)
+    )
+    feedback, model = _run_practice_prompt(prompt)
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    attempts.append({
+        "learner_step": latest_step,
+        "feedback": feedback,
+        "submitted_at": now,
+    })
+    session["attempts"] = attempts[-8:]
+    session["stage"] = "awaiting_step"
+    session["updated_at"] = now
+    sessions[payload.session_id] = session
+    (DATA_ROOT / "library_practice_sessions.json").write_text(
+        json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "session_id": payload.session_id,
+        "stage": session["stage"],
+        "step_count": len(session["attempts"]),
+        "feedback": feedback,
+        "evidence": evidence,
+        "can_reveal_solution": True,
+        "cloud_processing": False,
+    }
+
+
+@app.post("/api/v1/library/practice/solution")
+def reveal_library_practice_solution(payload: LibraryPracticeSolutionRequest) -> dict[str, Any]:
+    """Reveal a source-bounded worked explanation only after a learner attempt."""
+    sessions = _read_library_practice_sessions()
+    session = sessions.get(payload.session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Practice session was not found.")
+    if not session.get("attempts"):
+        raise HTTPException(status_code=409, detail="Submit at least one intermediate step before requesting a worked solution.")
+    evidence = session.get("evidence", [])
+    if not evidence:
+        raise HTTPException(status_code=409, detail="This practice session has no saved source evidence.")
+    prompt = (
+        "You are a careful worked-solution tutor. Explain a complete step-by-step solution "
+        "using ONLY the supplied lecture excerpts. Separate directly supported facts from any "
+        "calculation or logical deduction. If the source does not contain enough information "
+        "to solve the problem, explicitly stop and identify the missing premise; never fill gaps "
+        "with outside knowledge. Address the learner's submitted work constructively. Cite no "
+        "invented evidence IDs, page numbers, or timestamps. Reply in the learner's language.\n\n"
+        f"PROBLEM:\n{session.get('question', '')}\n\nLEARNER WORK:\n"
+        + "\n".join(str(item.get("learner_step", "")) for item in session.get("attempts", []))
+        + "\n\nSOURCE EXCERPTS:\n" + _practice_evidence_text(evidence)
+    )
+    solution, model = _run_practice_prompt(prompt)
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    session["stage"] = "solution_revealed"
+    session["solution"] = solution
+    session["updated_at"] = now
+    sessions[payload.session_id] = session
+    (DATA_ROOT / "library_practice_sessions.json").write_text(
+        json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {
+        "session_id": payload.session_id,
+        "stage": "solution_revealed",
+        "solution": solution,
+        "evidence": evidence,
+        "model": model,
+        "cloud_processing": False,
+        "limitation": "The solution is AI-generated from retrieved excerpts and is not independently validated. Check calculations and important claims against the original lecture.",
     }
 
 
