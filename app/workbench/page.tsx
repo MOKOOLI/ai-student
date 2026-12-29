@@ -112,6 +112,8 @@ export default function WorkbenchPage() {
     setResult(null);
     setError("");
     setRevealed([]);
+    setLanguageAnswers({});
+    setLanguageChecks({});
     setCompletedSteps([]);
     setAudioUrl("");
     setAudioError("");
@@ -289,6 +291,8 @@ export default function WorkbenchPage() {
     setError("");
     setResult(null);
     setRevealed([]);
+    setLanguageAnswers({});
+    setLanguageChecks({});
     setCompletedSteps([]);
     setAudioUrl("");
     setAudioChunkIndex(0);
