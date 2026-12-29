@@ -47,6 +47,9 @@ export default function DocumentsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [ocrLanguage, setOcrLanguage] = useState("eng");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [pdfStartPage, setPdfStartPage] = useState("1");
+  const [pdfMaxPages, setPdfMaxPages] = useState("10");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -107,6 +110,29 @@ export default function DocumentsPage() {
     finally { setBusy(""); }
   }
 
+
+  async function uploadPdfForOcr(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pdfFile) return;
+    const startPage = Number(pdfStartPage), maxPages = Number(pdfMaxPages);
+    if (!Number.isInteger(startPage) || startPage < 1 || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 20) {
+      setError("Choose a valid start page and a page range from 1 to 20."); return;
+    }
+    setBusy("pdf-ocr"); setError(""); setNotice("");
+    try {
+      const form = new FormData(); form.append("file", pdfFile);
+      const params = new URLSearchParams({ language: ocrLanguage.trim(), start_page: String(startPage), max_pages: String(maxPages) });
+      const response = await fetch(`${API_BASE}/api/v1/documents/pdf-ocr?${params.toString()}`, { method: "POST", body: form });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || `PDF OCR failed (HTTP ${response.status})`);
+      setNotice(`Indexed ${body.filename}: ${body.ocr.processed_pages} pages and ${body.block_count} OCR lines. Verify extracted text against the original PDF.`);
+      setPdfFile(null);
+      const picker = document.getElementById("ocr-pdf-file") as HTMLInputElement | null; if (picker) picker.value = "";
+      await loadDocuments(); await openDocument(body.document_id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Local PDF OCR failed."); }
+    finally { setBusy(""); }
+  }
+
   async function openDocument(id: string) {
     setBusy("read");
     setError("");
@@ -161,6 +187,27 @@ export default function DocumentsPage() {
       </section>
 
       <section className="documents-panel">
+        <h2>Index a scanned image with local OCR</h2>
+        <p>PNG/JPEG and other supported raster images · 15 MB maximum · Tesseract must be installed locally. OCR text is uncertain; verify it against the source.</p>
+        <form className="documents-upload" onSubmit={uploadImageForOcr}>
+          <input id="ocr-image-file" type="file" accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" onChange={(event) => setImageFile(event.target.files?.[0] || null)} />
+          <input aria-label="Tesseract language code" value={ocrLanguage} onChange={(event) => setOcrLanguage(event.target.value)} maxLength={40} placeholder="eng or fas" />
+          <button type="submit" disabled={!imageFile || !ocrLanguage.trim() || !!busy}>{busy === "ocr" ? "Reading image locally…" : "OCR and index image"}</button>
+        </form>
+      </section>
+
+      <section className="documents-panel">
+        <h2>OCR scanned PDF pages locally</h2>
+        <p>Uses optional pypdfium2 and local Tesseract. Select up to 20 pages per request; OCR text is uncertain and must be checked against the original PDF.</p>
+        <form className="documents-upload" onSubmit={uploadPdfForOcr}>
+          <input id="ocr-pdf-file" type="file" accept="application/pdf,.pdf" onChange={(event) => setPdfFile(event.target.files?.[0] || null)} />
+          <input aria-label="First PDF page" type="number" min="1" max="1000" value={pdfStartPage} onChange={(event) => setPdfStartPage(event.target.value)} />
+          <input aria-label="Number of PDF pages" type="number" min="1" max="20" value={pdfMaxPages} onChange={(event) => setPdfMaxPages(event.target.value)} />
+          <button type="submit" disabled={!pdfFile || !!busy || !ocrLanguage.trim()}>{busy === "pdf-ocr" ? "Rendering and reading locally…" : "OCR PDF pages"}</button>
+        </form>
+      </section>
+
+      <section className="documents-panel">
         <div className="documents-section-head"><div><h2>Search all documents</h2><p>Ranked offline BM25 search with source references and matched terms.</p></div><span>{documents.length} FILES</span></div>
         <form className="documents-search" onSubmit={searchDocuments}>
           <input value={query} onChange={(event) => { setQuery(event.target.value); setHasSearched(false); setResults([]); }} minLength={2} maxLength={120} placeholder="Search a concept, phrase, or topic…" aria-label="Search documents" />
@@ -190,7 +237,7 @@ export default function DocumentsPage() {
 
       {error && <p className="documents-error" role="alert">{error}</p>}
       {notice && <p className="documents-notice" role="status">{notice}</p>}
-      <p className="documents-disclaimer">Office extraction covers text and table rows; raster images can be indexed with optional local Tesseract OCR. Embedded PDF page rasterization is not yet automatic. OCR confidence is heuristic and search is lexical BM25; verify important information against the original source.</p>
+      <p className="documents-disclaimer">Office extraction covers text and table rows; raster images can be indexed with optional local Tesseract OCR. Scanned PDF pages can be rasterized and OCR-processed in bounded page batches. OCR confidence is heuristic and search is lexical BM25; verify important information against the original source.</p>
     </main>
   );
 }

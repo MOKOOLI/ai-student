@@ -212,3 +212,14 @@ PR [#78](https://github.com/MOKOOLI/ai-student/pull/78) merged as `b0b2e86270dca
 - Added an upload/language UI to `/documents`, plus setup and limitation documentation.
 - The updated PR head passed 219 backend tests, browser smoke, web type/build, npm and Python dependency audits, and CodeQL. OCR engine execution is mocked in CI; real Tesseract/language-pack availability remains an owner-device check.
 - The change extends the scanned-document workflow but does not yet rasterize scanned PDF pages automatically. The evidence ledger remains 66/100; no separate task is marked complete solely for this incremental OCR path.
+
+
+## Local scanned-PDF OCR batch — 29 December 2026
+
+PR [#80](https://github.com/MOKOOLI/ai-student/pull/80) merged to main as `aadafb76429e513f3e7ee5b365d5659da568e028`:
+- Added optional `pypdfium2` page rendering and local Tesseract OCR at `POST /api/v1/documents/pdf-ocr`.
+- Added bounded page selection (up to 20 pages per request), 30 MiB upload cap, 1,000-page document cap, 20-megapixel rendered-page cap and 500,000-character OCR output cap.
+- Retained PDF page/line provenance and uncertain OCR markers; added page-range controls to the document library UI.
+- Added API tests for selected-page provenance, invalid inputs, out-of-range pages and missing optional renderer.
+- PR checks passed: 223 backend tests, browser smoke, web build/type checks, dependency audits and CodeQL. Tesseract and PDFium execution are mocked in CI; real Windows binary/language-pack/rendering quality still requires owner-device verification.
+- The 100-task ledger remains **66/100 evidenced**. This improves document ingestion but does not close the full scanned-document/layout or learning-module acceptance criteria.

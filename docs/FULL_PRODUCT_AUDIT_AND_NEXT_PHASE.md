@@ -167,3 +167,10 @@ The PR head passed 213 backend tests, 12 browser tests, TypeScript/production bu
 PR [#78](https://github.com/MOKOOLI/ai-student/pull/78) merged to main as `b0b2e86270dcaa2d13e497195a9fe6631cf9322f`. The document library now accepts single raster images for optional local Tesseract OCR, stores extracted lines as uncertain evidence with image provenance and confidence metadata, and exposes the workflow in the document UI. The implementation bounds image size/dimensions, OCR runtime and output, validates decoded content and language identifiers, and gives explicit missing-engine and timeout errors. No remote OCR, paid dependency or cloud inference is introduced.
 
 The updated PR head passed 219 backend tests, browser smoke, web TypeScript/production build, npm and Python dependency audits, and CodeQL. CI mocks Tesseract execution; actual Windows Tesseract binary, Persian/English language packs, and OCR quality on representative user images remain unverified. Automatic scanned-PDF rasterization and OCR remain open. Production deployment and owner-device smoke validation remain unconfirmed.
+
+
+## Implementation update — scanned-PDF OCR — 29 December 2026
+
+PR [#80](https://github.com/MOKOOLI/ai-student/pull/80) merged as `aadafb76429e513f3e7ee5b365d5659da568e028`. The document library now supports bounded rasterization of selected PDF pages and optional local Tesseract OCR, with page/line provenance and uncertain-text metadata. It uses pypdfium2 locally, limits each request to 20 pages, validates the PDF and encryption state, and caps upload, page count, pixel count, processing time and OCR output. The UI exposes page-range selection and language choice.
+
+The PR passed 223 backend tests, browser smoke, web TypeScript/production build, dependency audits and CodeQL. CI mocks the rendering and OCR engines. Actual Windows PDFium/Tesseract operation, Persian/English language-pack availability and representative OCR quality remain owner-device checks. Complex layout reconstruction, tables, handwriting and reading-order fidelity are not claimed. Production deployment remains unconfirmed.
