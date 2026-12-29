@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pptx import Presentation
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["learning-workbench"])
 
@@ -54,7 +54,7 @@ class AudioSynthesisRequest(BaseModel):
     text: str = Field(min_length=1, max_length=6_000)
     voice_id: str | None = Field(default=None, max_length=512)
     rate: int = Field(default=170, ge=100, le=250)
-    volume: float = Field(default=1.0, ge=0.1, le=1.0)
+    volume: FiniteFloat = Field(default=1.0, ge=0.1, le=1.0)
 
 class PerformanceRequest(BaseModel):
     reviews_due: int = Field(default=0, ge=0, le=100_000)
@@ -269,6 +269,9 @@ def list_local_audio_voices() -> dict[str, Any]:
 def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
     """Synthesize a short WAV clip using only an installed operating-system voice."""
     from fastapi import HTTPException
+
+    if not payload.text.strip():
+        raise HTTPException(status_code=422, detail="Audio text cannot be blank.")
 
     with _TTS_LOCK:
         engine = _create_tts_engine()
