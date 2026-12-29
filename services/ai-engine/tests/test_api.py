@@ -31,6 +31,15 @@ def test_tutor_session_store_rejects_malformed_message_content(tmp_path):
     assert exc.value.status_code == 500
 
 
+
+def test_tutor_session_store_rejects_unhashable_message_role(tmp_path):
+    path = tmp_path / "tutor_sessions.json"
+    path.write_text(json.dumps({"d" * 32: {"messages": [{"role": [], "content": "x"}]}}), encoding="utf-8")
+    with pytest.raises(main.HTTPException) as exc:
+        main._read_tutor_session_store(path, error_detail="invalid tutor store")
+    assert exc.value.status_code == 500
+
+
 def test_tutor_session_store_rejects_oversized_history(tmp_path):
     path = tmp_path / "tutor_sessions.json"
     session_id = "b" * 32
