@@ -376,3 +376,24 @@ test("workbench exposes a direct local backup download", async ({ page }) => {
   await expect(backup).toBeVisible();
   await expect(backup).toHaveAttribute("href", /\/api\/v1\/data\/backup$/);
 });
+
+test("workbench restores a verified local backup and surfaces conflicts", async ({ page }) => {
+  let conflict = false;
+  await page.route("**/api/v1/data/restore", async (route) => {
+    if (conflict) {
+      await route.fulfill({ status: 409, json: { detail: "Restore would overwrite existing data; move or remove conflicting files first." } });
+      return;
+    }
+    await route.fulfill({ status: 200, json: { restored: true, file_count: 3, total_size_bytes: 3072, overwrite: false } });
+  });
+  await page.goto("/workbench");
+  await expect(page.getByRole("heading", { name: "بازیابی نسخه پشتیبان محلی" })).toBeVisible();
+  const fileInput = page.getByLabel("انتخاب فایل پشتیبان");
+  await fileInput.setInputFiles({ name: "ai-student-backup.zip", mimeType: "application/zip", buffer: Buffer.from("test archive") });
+  await page.getByRole("button", { name: "بررسی و بازیابی بدون بازنویسی" }).click();
+  await expect(page.getByRole("status")).toContainText("3 فایل با موفقیت بازیابی شد");
+  conflict = true;
+  await fileInput.setInputFiles({ name: "conflicting-backup.zip", mimeType: "application/zip", buffer: Buffer.from("another archive") });
+  await page.getByRole("button", { name: "بررسی و بازیابی بدون بازنویسی" }).click();
+  await expect(page.getByRole("alert")).toContainText("Restore would overwrite existing data");
+});
