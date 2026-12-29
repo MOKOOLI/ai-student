@@ -395,5 +395,5 @@ test("workbench restores a verified local backup and surfaces conflicts", async 
   conflict = true;
   await fileInput.setInputFiles({ name: "conflicting-backup.zip", mimeType: "application/zip", buffer: Buffer.from("another archive") });
   await page.getByRole("button", { name: "بررسی و بازیابی بدون بازنویسی" }).click();
-  await expect(page.getByRole("alert")).toContainText("Restore would overwrite existing data");
+  await expect(page.locator('section[aria-labelledby="backup-restore-title"] [role="alert"]')).toContainText("Restore would overwrite existing data");
 });
