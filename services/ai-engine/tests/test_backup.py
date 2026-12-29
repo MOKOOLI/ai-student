@@ -353,6 +353,7 @@ def test_restore_accepts_empty_backup_as_a_no_op(backup_client):
 
 def test_restore_rejects_file_as_parent_directory(backup_client):
     client, root = backup_client
+    root.mkdir()
     (root / "folder").write_text("not a directory", encoding="utf-8")
     payload = make_backup({"data/folder/lesson.txt": b"lesson"})
 
