@@ -43,3 +43,8 @@ For the workbench WAV feature, install `services/ai-engine/requirements-audio.tx
 ## Optional local image OCR
 
 The document engine exposes `POST /api/v1/documents/ocr?language=eng` for single raster images decoded by Pillow. Install `services/ai-engine/requirements-ocr.txt` and the Tesseract executable separately; OCR is optional and does not affect startup. Uploads are capped at 15 MiB, images at 20 megapixels, and each Tesseract operation at 30 seconds. The selected language must have a matching local Tesseract language pack installed (for example, `eng` or `fas`). Extracted text is stored as uncertain OCR evidence with line provenance and confidence metadata; always verify it against the original image. This endpoint does not yet rasterize scanned PDF pages automatically.
+
+
+## Scanned PDF OCR
+
+The document library now has a bounded scanned-PDF workflow: `POST /api/v1/documents/pdf-ocr`. It validates the PDF container and encryption state, caps uploads at 30 MiB and PDFs at 1,000 pages, processes at most 20 selected pages per request, renders each page below the 20-megapixel ceiling, and applies local Tesseract with a 30-second per-image timeout. Extracted lines retain original PDF page numbers and are explicitly marked uncertain. Install `requirements-ocr.txt` (including pypdfium2) plus the Tesseract executable and requested language packs. CI mocks the renderer/OCR engine; actual Windows binary and language-pack operation must be verified on the owner device.
