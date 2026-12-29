@@ -246,7 +246,7 @@ async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, An
     }
     directory = RESEARCH_DIR / document_id
     directory.mkdir(parents=True, exist_ok=False)
-    (directory / "document.json").write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(directory / "document.json", document, error_detail="Could not safely save the indexed research document.")
     return {"status": "indexed", **metadata}
 
 
@@ -826,10 +826,7 @@ def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, A
         "segments": transcript_segments,
     }
     transcript_path = audio_path.parent / "transcript.json"
-    transcript_path.write_text(
-        json.dumps(transcript, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _write_json_atomically(transcript_path, transcript, error_detail="Could not safely save the lecture transcript.")
     transcript["local_transcript"] = str(transcript_path)
     return transcript
 
@@ -926,13 +923,10 @@ def extract_video_keyframes(
         }
         for index, frame in enumerate(frame_files)
     ]
-    (job_dir / "keyframes.json").write_text(
-        json.dumps(
-            {"interval_seconds": interval_seconds, "frames": frames},
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    _write_json_atomically(
+        job_dir / "keyframes.json",
+        {"interval_seconds": interval_seconds, "frames": frames},
+        error_detail="Could not safely save extracted key-frame metadata.",
     )
     return {
         "job_id": job_id,
@@ -1042,10 +1036,7 @@ def run_keyframe_ocr(
         "cloud_processing": False,
     }
     output_path = JOB_DIR / job_id / "ocr.json"
-    output_path.write_text(
-        json.dumps(output, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _write_json_atomically(output_path, output, error_detail="Could not safely save OCR results.")
     output["local_ocr_result"] = str(output_path)
     return output
 
