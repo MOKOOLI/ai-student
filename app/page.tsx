@@ -401,7 +401,7 @@ export default function Home() {
       const data = await new Promise<{job_id:string;status:string}>((resolve, reject) => {
         const request = new XMLHttpRequest();
         uploadRequestRef.current = request;
-        request.open("POST", "${API}/api/v1/videos");
+        request.open("POST", `${API}/api/v1/videos`);
         request.upload.onprogress = (event) => {
           if (event.lengthComputable) setUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
         };
@@ -419,7 +419,7 @@ export default function Home() {
         request.send(body);
       });
       setUploadProgress(100);
-      const statusResponse = await fetch("${API}/api/v1/videos/${data.job_id}");
+      const statusResponse = await fetch(`${API}/api/v1/videos/${data.job_id}`);
       const status = statusResponse.ok ? await statusResponse.json() : {
         job_id: data.job_id, status: data.status, audio_extracted: false, transcribed: false,
         ocr_completed: false, keyframe_count: 0, cloud_processing: false
