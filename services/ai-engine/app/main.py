@@ -791,8 +791,10 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
         raise HTTPException(status_code=422, detail="Backup manifest has an invalid file list.")
     if type(manifest.get("file_count")) is not int or manifest["file_count"] != len(entries):
         raise HTTPException(status_code=422, detail="Backup manifest file count does not match.")
-    if type(manifest.get("total_size_bytes")) is not int or not 0 <= manifest["total_size_bytes"] <= MAX_BACKUP_BYTES:
+    if type(manifest.get("total_size_bytes")) is not int or manifest["total_size_bytes"] < 0:
         raise HTTPException(status_code=422, detail="Backup manifest total size is invalid.")
+    if manifest["total_size_bytes"] > MAX_BACKUP_BYTES:
+        raise HTTPException(status_code=413, detail="Backup expands beyond the 2 GiB safety limit.")
 
     info_by_name = {info.filename: info for info in infos if info.filename != "manifest.json"}
     if len(info_by_name) != len(entries):
