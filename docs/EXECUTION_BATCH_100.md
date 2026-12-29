@@ -106,7 +106,7 @@
 - [ ] **077.** Test upload progress, cancellation, retry and recovery messaging.
 - [ ] **078.** Measure browser performance on desktop and mobile.
 - [ ] **079.** Measure local inference memory and thermal behavior.
-- [x] **080.** Document backup, export and user-controlled deletion (local ZIP export, SHA-256 manifest, exclusion rules, limits, secure storage and manual local-directory removal documented; automated restore remains open).
+- [x] **080.** Document backup, export and user-controlled deletion (local ZIP export, SHA-256 manifest, secure storage, verified non-overwriting restore, and manual local-directory removal documented; one-click full-data deletion remains open).
 
 ## Twelve-module product completion
 
@@ -173,6 +173,18 @@ PR [#74](https://github.com/MOKOOLI/ai-student/pull/74) merged as `3c2861d5bf192
 - Vercel deployment is not claimed; the deployment status remains subject to the previously observed free-tier rate limit.
 
 The evidence ledger is now **66/100 evidenced / 34 open**. This is a checklist count, not a percentage of overall product completion.
+
+
+## Verified local backup restore batch — 29 December 2026
+
+PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) is under CI validation:
+- Added `POST /api/v1/data/restore` with streaming upload to a temporary local file and a hard archive-size bound.
+- Verifies format/version, manifest, archive inventory, file sizes and SHA-256 digests before writing any destination.
+- Rejects path traversal, noncanonical/Windows-reserved names, case collisions, file/directory prefix conflicts, symlinks, non-regular entries, encrypted/unsupported ZIP entries, corrupt content and oversized expansion.
+- Stages the complete import first; merges only non-conflicting paths and never overwrites existing files. A conflict rejects the whole archive before writes. Handled write failures trigger best-effort rollback of files and directories created by the operation.
+- Adds a Persian RTL restore panel, success/conflict feedback, 16+ restore-focused backend cases and Playwright coverage.
+- Updates privacy and Windows readiness documentation. Import remains local-only and is not a crash-proof filesystem-wide transaction.
+- The 100-task evidence count remains 66/100; restore extends task 080 rather than closing another separately tracked task. One-click full-data deletion and owner-device verification remain open.
 
 
 ## Learning-loop and offline audio batch — 29 December 2026

@@ -147,4 +147,16 @@ PR [#74](https://github.com/MOKOOLI/ai-student/pull/74) was merged to main as `3
 - A direct backup-download link in the Persian RTL workbench.
 - Six backend tests and one Playwright test, plus privacy and local-readiness documentation.
 
-Validation on the PR head passed: 191 backend tests, 11 browser tests, TypeScript/build checks, npm and Python dependency audits, and Python plus JavaScript/TypeScript CodeQL. This is an export-only feature. Automated restore/import and a one-click full-data deletion control remain incomplete. Vercel production freshness and owner-device validation are still not confirmed.
+Validation on the PR head passed: 191 backend tests, 11 browser tests, TypeScript/build checks, npm and Python dependency audits, and Python plus JavaScript/TypeScript CodeQL. PR #76 adds a verified non-overwriting restore path with archive/path/checksum validation, conflict rejection, local staging and best-effort rollback on handled write errors. The import is not a crash-proof filesystem-wide transaction. A one-click full-data deletion control remains incomplete. Vercel production freshness and owner-device validation are still not confirmed.
+
+## Implementation update — verified local backup restore — 29 December 2026
+
+PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) adds a local ZIP restore flow to complement the existing export:
+- Multipart upload is streamed to a temporary file; extraction is performed manually into a staging directory, never with `extractall`.
+- Format/version, manifest, archive inventory, path safety, Windows portability, regular-file type, file count, expanded size, per-file size and SHA-256 are checked before destination writes.
+- Traversal, symlinks, encrypted/unsupported entries, duplicate/case-colliding paths, file/directory prefix collisions, corrupt archives and existing destination conflicts are rejected.
+- All files are staged and verified before merge. Existing files are never overwritten; if any path conflicts, the entire import is rejected before writes.
+- Writes use atomic per-file replacement. Handled failures trigger best-effort rollback of files and directories created by the current import. This is not a crash-proof whole-directory transaction.
+- The Persian RTL workbench exposes upload, restore, success and conflict states. No cloud service, external API, paid dependency or storage is introduced.
+
+The PR remains subject to CI. A one-click full-data deletion control, production deployment and Windows owner-device validation remain open.

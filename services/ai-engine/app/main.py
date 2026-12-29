@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import shutil
+import stat
 import subprocess
 import threading
 import tempfile
@@ -17,7 +18,7 @@ import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -753,6 +754,237 @@ def download_local_data_backup() -> StreamingResponse:
         media_type="application/zip",
         headers=headers,
     )
+
+
+MAX_BACKUP_ARCHIVE_BYTES = MAX_BACKUP_BYTES + 16 * 1024 * 1024
+MAX_BACKUP_MANIFEST_BYTES = 8 * 1024 * 1024
+_BACKUP_RESTORE_LOCK = threading.Lock()
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
+
+
+def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any], list[tuple[zipfile.ZipInfo, str, int, str]]]:
+    infos = archive.infolist()
+    if len(infos) < 1 or len(infos) > MAX_BACKUP_FILES + 1:
+        raise HTTPException(status_code=422, detail="Backup archive has an invalid number of entries.")
+    names = [info.filename for info in infos]
+    if len(names) != len(set(names)) or names.count("manifest.json") != 1:
+        raise HTTPException(status_code=422, detail="Backup archive contains duplicate paths or no unique manifest.")
+    manifest_info = next(info for info in infos if info.filename == "manifest.json")
+    manifest_mode = (manifest_info.external_attr >> 16) & 0xFFFF
+    if (
+        manifest_info.file_size > MAX_BACKUP_MANIFEST_BYTES
+        or manifest_info.flag_bits & 0x1
+        or manifest_info.is_dir()
+        or stat.S_IFMT(manifest_mode) not in {0, stat.S_IFREG}
+        or manifest_info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+    ):
+        raise HTTPException(status_code=422, detail="Backup manifest is too large, encrypted, linked or unsupported.")
+    try:
+        with archive.open(manifest_info, "r") as source:
+            manifest_bytes = source.read(MAX_BACKUP_MANIFEST_BYTES + 1)
+        if len(manifest_bytes) > MAX_BACKUP_MANIFEST_BYTES:
+            raise HTTPException(status_code=422, detail="Backup manifest exceeds the safety limit.")
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail="Backup manifest is invalid or corrupted.") from exc
+    if not isinstance(manifest, dict) or manifest.get("format") != "ai-student-local-backup" or type(manifest.get("format_version")) is not int or manifest.get("format_version") != 1:
+        raise HTTPException(status_code=422, detail="Unsupported backup format or version.")
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or len(entries) > MAX_BACKUP_FILES:
+        raise HTTPException(status_code=422, detail="Backup manifest has an invalid file list.")
+    if type(manifest.get("file_count")) is not int or manifest["file_count"] != len(entries):
+        raise HTTPException(status_code=422, detail="Backup manifest file count does not match.")
+    if type(manifest.get("total_size_bytes")) is not int or manifest["total_size_bytes"] < 0:
+        raise HTTPException(status_code=422, detail="Backup manifest total size is invalid.")
+    if manifest["total_size_bytes"] > MAX_BACKUP_BYTES:
+        raise HTTPException(status_code=413, detail="Backup expands beyond the 2 GiB safety limit.")
+
+    info_by_name = {info.filename: info for info in infos if info.filename != "manifest.json"}
+    if len(info_by_name) != len(entries):
+        raise HTTPException(status_code=422, detail="Backup contains files not declared in its manifest.")
+    validated: list[tuple[zipfile.ZipInfo, str, int, str]] = []
+    seen_paths: set[str] = set()
+    total_size = 0
+    for item in entries:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="Backup manifest contains an invalid file entry.")
+        name = item.get("path")
+        size = item.get("size_bytes")
+        digest = item.get("sha256")
+        if not isinstance(name, str) or len(name) > 1024 or not name.startswith("data/") or "\\" in name:
+            raise HTTPException(status_code=422, detail="Backup contains an unsafe file path.")
+        relative = PurePosixPath(name)
+        parts = relative.parts
+        if relative.is_absolute() or relative.as_posix() != name or len(parts) < 2 or parts[0] != "data" or any(part in {"", ".", ".."} for part in parts):
+            raise HTTPException(status_code=422, detail="Backup contains a path traversal attempt.")
+        for part in parts[1:]:
+            if part.endswith((".", " ")) or ":" in part or any(ord(char) < 32 for char in part):
+                raise HTTPException(status_code=422, detail="Backup contains a path not portable to Windows.")
+            if part.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+                raise HTTPException(status_code=422, detail="Backup contains a reserved Windows path.")
+        folded = "/".join(parts).casefold()
+        if folded in seen_paths:
+            raise HTTPException(status_code=422, detail="Backup contains case-insensitive duplicate paths.")
+        seen_paths.add(folded)
+        if type(size) is not int or size < 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise HTTPException(status_code=422, detail="Backup manifest contains invalid size or checksum metadata.")
+        info = info_by_name.get(name)
+        if info is None or info.is_dir() or info.file_size != size or info.flag_bits & 0x1:
+            raise HTTPException(status_code=422, detail="Backup archive entries do not match the manifest.")
+        unix_mode = (info.external_attr >> 16) & 0xFFFF
+        if stat.S_IFMT(unix_mode) not in {0, stat.S_IFREG}:
+            raise HTTPException(status_code=422, detail="Backup archive contains a link or non-regular file.")
+        if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+            raise HTTPException(status_code=422, detail="Backup archive uses an unsupported compression method.")
+        total_size += size
+        if total_size > MAX_BACKUP_BYTES:
+            raise HTTPException(status_code=413, detail="Backup expands beyond the 2 GiB safety limit.")
+        validated.append((info, name, size, digest))
+    for folded_path in seen_paths:
+        segments = folded_path.split("/")
+        if any("/".join(segments[:index]) in seen_paths for index in range(2, len(segments))):
+            raise HTTPException(status_code=422, detail="Backup contains a file and a nested path with the same name.")
+    if total_size != manifest["total_size_bytes"] or set(info_by_name) != {item[1] for item in validated}:
+        raise HTTPException(status_code=422, detail="Backup manifest totals or paths do not match the archive.")
+    return manifest, validated
+
+
+def _restore_backup_archive(archive_path: Path, staging_root: Path) -> dict[str, Any]:
+    try:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            manifest, entries = _validated_backup_entries(archive)
+            restored: list[tuple[Path, Path]] = []
+            for info, archive_name, expected_size, expected_digest in entries:
+                relative_parts = PurePosixPath(archive_name).parts[1:]
+                staged_path = staging_root.joinpath(*relative_parts)
+                staged_path.parent.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256()
+                written = 0
+                try:
+                    with archive.open(info, "r") as source, staged_path.open("xb") as target:
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            written += len(chunk)
+                            if written > expected_size or written > MAX_BACKUP_BYTES:
+                                raise HTTPException(status_code=422, detail="Backup file expanded beyond its declared size.")
+                            digest.update(chunk)
+                            target.write(chunk)
+                except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+                    raise HTTPException(status_code=422, detail="Backup contains a corrupted or unreadable file.") from exc
+                if written != expected_size or digest.hexdigest() != expected_digest:
+                    raise HTTPException(status_code=422, detail="Backup file checksum or size verification failed.")
+                restored.append((staged_path, DATA_ROOT.joinpath(*relative_parts)))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="Uploaded file is not a valid ZIP backup.") from exc
+
+    created_files: list[Path] = []
+    created_dirs: list[Path] = []
+    root = DATA_ROOT.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        for _, destination in restored:
+            if not destination.parent.resolve().is_relative_to(root):
+                raise HTTPException(status_code=422, detail="Backup destination escapes the local data directory.")
+            current = destination.parent
+            missing: list[Path] = []
+            while current != root and not current.exists():
+                missing.append(current)
+                current = current.parent
+            if current.is_symlink() or (current.exists() and not current.is_dir()) or not current.resolve().is_relative_to(root):
+                raise HTTPException(status_code=409, detail="A destination directory is not a safe directory inside local storage.")
+            probe = destination.parent
+            while probe != root:
+                if probe.is_symlink():
+                    raise HTTPException(status_code=409, detail="A destination directory is a symbolic link.")
+                probe = probe.parent
+            if destination.exists() or destination.is_symlink():
+                raise HTTPException(status_code=409, detail="Restore would overwrite existing data; move or remove conflicting files first.")
+        try:
+            for staged_path, destination in restored:
+                parent = destination.parent
+                missing: list[Path] = []
+                cursor = parent
+                while cursor != root and not cursor.exists():
+                    missing.append(cursor)
+                    cursor = cursor.parent
+                for directory in reversed(missing):
+                    was_missing = not directory.exists()
+                    directory.mkdir(exist_ok=True)
+                    if was_missing:
+                        created_dirs.append(directory)
+                resolved_parent = parent.resolve()
+                if not resolved_parent.is_relative_to(root):
+                    raise HTTPException(status_code=409, detail="A destination directory changed during restore.")
+                probe = parent
+                while probe != root:
+                    if probe.is_symlink() or (probe.exists() and not probe.is_dir()):
+                        raise HTTPException(status_code=409, detail="A destination directory changed during restore.")
+                    probe = probe.parent
+                if destination.exists() or destination.is_symlink():
+                    raise HTTPException(status_code=409, detail="A destination file appeared during restore; no existing file was overwritten.")
+                os.replace(staged_path, destination)
+                created_files.append(destination)
+        except Exception as exc:
+            for created_file in reversed(created_files):
+                try:
+                    created_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            for created_dir in reversed(created_dirs):
+                try:
+                    created_dir.rmdir()
+                except OSError:
+                    pass
+            if isinstance(exc, OSError):
+                raise HTTPException(status_code=500, detail="Restore failed; newly created files were rolled back where possible.") from exc
+            raise
+    except Exception:
+        raise
+    return {
+        "restored": True,
+        "file_count": len(restored),
+        "total_size_bytes": manifest["total_size_bytes"],
+        "created_at": manifest.get("created_at"),
+        "overwrite": False,
+    }
+
+
+@app.post("/api/v1/data/restore")
+async def restore_local_data_backup(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Validate and merge a local backup without overwriting existing files."""
+    if not file.filename or Path(file.filename).suffix.lower() != ".zip":
+        raise HTTPException(status_code=415, detail="Please select an AI Student ZIP backup.")
+    if not _BACKUP_RESTORE_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Another backup restore is already running.")
+    try:
+        parent = DATA_ROOT.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="ai-student-restore-", dir=str(parent)) as temporary_dir:
+            archive_path = Path(temporary_dir) / "uploaded-backup.zip"
+            uploaded_bytes = 0
+            with archive_path.open("xb") as destination:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    uploaded_bytes += len(chunk)
+                    if uploaded_bytes > MAX_BACKUP_ARCHIVE_BYTES:
+                        raise HTTPException(status_code=413, detail="Backup upload exceeds the 2 GiB safety limit.")
+                    destination.write(chunk)
+            if uploaded_bytes == 0:
+                raise HTTPException(status_code=422, detail="Backup file is empty.")
+            staging_root = Path(temporary_dir) / "staged-data"
+            staging_root.mkdir()
+            return _restore_backup_archive(archive_path, staging_root)
+    finally:
+        await file.close()
+        _BACKUP_RESTORE_LOCK.release()
 
 
 @app.post("/api/v1/videos")
