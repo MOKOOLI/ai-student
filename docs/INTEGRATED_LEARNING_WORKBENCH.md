@@ -8,6 +8,7 @@ They are intentionally source-grounded and do not require a cloud model or paid 
 | `POST /problem-solver` | Scaffold problem decomposition | Problem, optional context, learner level | Five-step reasoning workflow and clarification prompts; no fabricated answer |
 | `POST /language-coach` | Active-recall language practice | Learner-supplied passage and target language | Cloze exercises tied to original sentences |
 | `POST /presentation-outline` | Draft an editable slide outline | Title and source passage | Slide sequence with source excerpts |
+| `POST /presentation-pptx` | Export an editable PowerPoint deck | Same bounded presentation request | In-memory PPTX attachment; no persistent file storage |
 | `POST /audio-script` | Prepare narrated study material | Title and source passage | Bounded TTS-ready text chunks; no audio file claim |
 | `POST /performance` | Summarize activity | Review, quiz, exam, and study-minute counts | Ratios with explicit denominators; no mastery score |
 
@@ -49,3 +50,6 @@ mastery, or model-generated problem solutions.
 
 A Playwright smoke test covers route access, the problem-solving request, all five workflow
 panels, and the basic interactive flow.
+
+
+The PowerPoint export uses the already-required python-pptx dependency, creates the deck in memory, and returns it as an attachment. The browser downloads the generated file; the API does not write it to the server filesystem.
