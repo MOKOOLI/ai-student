@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import styles from "./workbench.module.css";
 
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -55,6 +55,51 @@ export default function WorkbenchPage() {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
+  const [practiceSession, setPracticeSession] = useState<WorkbenchResult | null>(null);
+  const [practiceStepInput, setPracticeStepInput] = useState("");
+  const [practiceBusy, setPracticeBusy] = useState("");
+  const [practiceError, setPracticeError] = useState("");
+  const [recentPractice, setRecentPractice] = useState<WorkbenchResult[]>([]);
+  const [savedActivity, setSavedActivity] = useState<WorkbenchResult | null>(null);
+  const [savedPlan, setSavedPlan] = useState<WorkbenchResult | null>(null);
+  const [savedBusy, setSavedBusy] = useState(false);
+  const [savedError, setSavedError] = useState("");
+  const [audioVoices, setAudioVoices] = useState<Array<{id:string;name:string}>>([]);
+  const [audioVoiceId, setAudioVoiceId] = useState("");
+  const [audioVoiceStatus, setAudioVoiceStatus] = useState("idle");
+  const [audioChunkIndex, setAudioChunkIndex] = useState(0);
+  const [audioUrl, setAudioUrl] = useState("");
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioError, setAudioError] = useState("");
+
+  useEffect(() => {
+    if (mode !== "audio") return;
+    let active = true;
+    setAudioVoiceStatus("loading");
+    fetch(API + "/api/v1/workbench/audio-voices")
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "صدای محلی در دسترس نیست.");
+        return body;
+      })
+      .then((body) => {
+        if (!active) return;
+        const voices = Array.isArray(body.voices) ? body.voices : [];
+        setAudioVoices(voices);
+        setAudioVoiceId(voices[0]?.id || "");
+        setAudioVoiceStatus(voices.length ? "ready" : "empty");
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setAudioVoiceStatus("unavailable");
+        setAudioError(cause instanceof Error ? cause.message : "موتور گفتار محلی در دسترس نیست.");
+      });
+    return () => { active = false; };
+  }, [mode]);
+
+  useEffect(() => () => {
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+  }, [audioUrl]);
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -62,6 +107,172 @@ export default function WorkbenchPage() {
     setError("");
     setRevealed([]);
     setCompletedSteps([]);
+  }
+
+  async function startGroundedPractice() {
+    if (!problem.trim()) return;
+    setPracticeBusy("start");
+    setPracticeError("");
+    setPracticeSession(null);
+    setPracticeStepInput("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: problem.trim(), max_lectures: 30 }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "تمرین مبتنی بر منابع شروع نشد.");
+      setPracticeSession(body);
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "ارتباط با موتور محلی برقرار نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function loadRecentPractice() {
+    setPracticeBusy("history");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/sessions?limit=10");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "فهرست تمرین‌ها بارگذاری نشد.");
+      setRecentPractice(Array.isArray(body.sessions) ? body.sessions : []);
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "فهرست تمرین‌ها در دسترس نیست.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function resumePractice(sessionId: string) {
+    setPracticeBusy("resume");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/sessions/" + encodeURIComponent(sessionId));
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "بازیابی تمرین ناموفق بود.");
+      setPracticeSession(body);
+      setPracticeStepInput("");
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "تمرین بازیابی نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function submitGroundedStep(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!practiceSession?.session_id || !practiceStepInput.trim()) return;
+    setPracticeBusy("step");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/step", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: practiceSession.session_id, learner_step: practiceStepInput.trim() }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "گام شما بررسی نشد.");
+      setPracticeSession((current) => current ? {
+        ...current,
+        stage: body.stage,
+        attempts: [...(current.attempts || []), { learner_step: practiceStepInput.trim(), feedback: body.feedback, submitted_at: new Date().toISOString() }],
+      } : current);
+      setPracticeStepInput("");
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "بررسی گام انجام نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function revealGroundedSolution() {
+    if (!practiceSession?.session_id || !(practiceSession.attempts || []).length) return;
+    setPracticeBusy("solution");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/solution", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: practiceSession.session_id }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "توضیح مرحله‌ای آماده نشد.");
+      setPracticeSession((current) => current ? { ...current, ...body } : body);
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "توضیح مرحله‌ای آماده نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function deletePracticeSession(sessionId: string) {
+    setPracticeBusy("delete");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/sessions/" + encodeURIComponent(sessionId), { method: "DELETE" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "حذف تمرین انجام نشد.");
+      if (practiceSession?.session_id === sessionId) setPracticeSession(null);
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "حذف تمرین انجام نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function loadSavedPerformance() {
+    setSavedBusy(true);
+    setSavedError("");
+    try {
+      const [analyticsResponse, planResponse] = await Promise.all([
+        fetch(API + "/api/v1/learning-analytics?max_jobs=100&max_concepts=30"),
+        fetch(API + "/api/v1/study-plan?days=7&minutes_per_day=30&max_jobs=100"),
+      ]);
+      const [analytics, plan] = await Promise.all([
+        analyticsResponse.json().catch(() => ({})),
+        planResponse.json().catch(() => ({})),
+      ]);
+      if (!analyticsResponse.ok) throw new Error(typeof analytics.detail === "string" ? analytics.detail : "تحلیل سوابق واقعی بارگذاری نشد.");
+      if (!planResponse.ok) throw new Error(typeof plan.detail === "string" ? plan.detail : "برنامه مرور واقعی بارگذاری نشد.");
+      setSavedActivity(analytics);
+      setSavedPlan(plan);
+    } catch (cause) {
+      setSavedError(cause instanceof Error ? cause.message : "سوابق محلی در دسترس نیست.");
+    } finally {
+      setSavedBusy(false);
+    }
+  }
+
+  async function synthesizeAudioChunk() {
+    const chunk = result?.chunks?.[audioChunkIndex];
+    if (!chunk?.text) return;
+    setAudioBusy(true);
+    setAudioError("");
+    try {
+      const response = await fetch(API + "/api/v1/workbench/audio-wav", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: chunk.text, voice_id: audioVoiceId || null, rate: 170, volume: 1.0 }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(typeof body.detail === "string" ? body.detail : "تولید صوت محلی ناموفق بود.");
+      }
+      const blob = await response.blob();
+      const nextUrl = URL.createObjectURL(blob);
+      setAudioUrl(nextUrl);
+    } catch (cause) {
+      setAudioError(cause instanceof Error ? cause.message : "تولید صوت محلی انجام نشد.");
+    } finally {
+      setAudioBusy(false);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
