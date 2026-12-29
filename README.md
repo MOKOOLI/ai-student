@@ -74,7 +74,8 @@ Next.js App Router frontend:
 - `GET /api/v1/data/backup` — download a ZIP export of regular files stored below the configured local data directory.
 - The archive contains a `manifest.json` with format version, UTC creation time, relative paths, byte sizes and SHA-256 checksums. User files are namespaced under `data/` to keep the manifest unambiguous.
 - The export skips symbolic links, hidden files, lock/temp files and cache/temp directories. It is bounded to 5,000 files and 2 GiB of source data; exceeding either limit returns HTTP 413 before streaming begins.
-- The archive is generated in a temporary directory outside the data store and is not retained by the engine. The endpoint is an export only: automated restore/import is not yet implemented. Store downloaded backups somewhere secure because they may contain recordings, transcripts and personal learning data.
+- The archive is generated in a temporary directory outside the data store and is not retained by the engine. Store downloaded backups somewhere secure because they may contain recordings, transcripts and personal learning data.
+- `POST /api/v1/data/restore` accepts an AI Student ZIP backup as multipart field `file`. It validates the versioned manifest, archive paths, file sizes and SHA-256 checksums before writing. Restore merges only non-conflicting files; it never overwrites existing files and rejects the entire import if any conflict exists. Handled write failures trigger best-effort rollback of files created by that restore. The archive is staged locally and temporary files are removed after the request.
 
 ## Library-wide AI Examiner API
 
