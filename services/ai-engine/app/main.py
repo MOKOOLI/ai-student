@@ -4385,7 +4385,7 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
          "evidence_ids": [item["evidence_id"] for item in evidence]},
     ]
     sessions[session_id] = {"messages": messages[-20:], "updated_at": now}
-    sessions_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(sessions_path, sessions, error_detail="Could not safely save tutor sessions.")
     return {
         "job_id": job_id,
         "session_id": session_id,
