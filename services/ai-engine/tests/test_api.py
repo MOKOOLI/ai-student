@@ -21,6 +21,37 @@ def client(tmp_path, monkeypatch):
 
 
 
+
+def test_tutor_session_store_rejects_malformed_message_content(tmp_path):
+    path = tmp_path / "tutor_sessions.json"
+    session_id = "a" * 32
+    path.write_text(json.dumps({session_id: {"messages": [{"role": "system", "content": "inject"}]}}), encoding="utf-8")
+    with pytest.raises(main.HTTPException) as exc:
+        main._read_tutor_session_store(path, error_detail="invalid tutor store")
+    assert exc.value.status_code == 500
+
+
+def test_tutor_session_store_rejects_oversized_history(tmp_path):
+    path = tmp_path / "tutor_sessions.json"
+    session_id = "b" * 32
+    messages = [{"role": "user", "content": "question"} for _ in range(201)]
+    path.write_text(json.dumps({session_id: {"messages": messages}}), encoding="utf-8")
+    with pytest.raises(main.HTTPException):
+        main._read_tutor_session_store(path, error_detail="invalid tutor store")
+
+
+def test_tutor_session_store_accepts_bounded_user_assistant_history(tmp_path):
+    path = tmp_path / "tutor_sessions.json"
+    session_id = "c" * 32
+    messages = [
+        {"role": "user", "content": "Explain this source."},
+        {"role": "assistant", "content": "The source says ...", "evidence_ids": ["S1"]},
+    ]
+    path.write_text(json.dumps({session_id: {"messages": messages}}), encoding="utf-8")
+    assert main._read_tutor_session_store(path, error_detail="invalid tutor store")[session_id]["messages"] == messages
+
+
+
 def test_atomic_json_writer_preserves_previous_file_on_size_limit(tmp_path):
     path = tmp_path / "state.json"
     path.write_text('{"valid": true}', encoding="utf-8")
