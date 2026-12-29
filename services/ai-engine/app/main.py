@@ -4224,7 +4224,7 @@ def _collect_library_practice_evidence(question: str, max_lectures: int) -> tupl
                     if not isinstance(record, dict):
                         continue
                     content = str(record.get("text", "")).strip()
-                    matched = sorted({token for token in tokens if token in content.casefold()})
+                    matched = sorted({token for token in tokens if token in content.casefold()})[:20]
                     if not matched:
                         continue
                     timestamp = float(record.get("start", record.get("timestamp_seconds", 0)) or 0)
