@@ -118,7 +118,7 @@
 - [ ] **086.** Complete Research Assistant scientifically validated extraction.
 - [ ] **087.** Implement Problem Solver with source-grounded step verification.
 - [ ] **088.** Implement Language Coach with multilingual practice.
-- [ ] **089.** Implement Presentation Maker with editable slide export.
+- [x] **089.** Implement Presentation Maker with editable slide export (source-traceable outline plus editable in-memory PPTX download; advanced visual authoring remains future work).
 - [ ] **090.** Implement Audio Learning with local audio revision workflow.
 
 ## Global readiness and release
@@ -137,9 +137,9 @@
 ## Completion accounting
 
 - Total tracked tasks: 100.
-- Existing implementation/CI evidence recorded: 64.
-- Remaining implementation or real-world verification: 36.
-- Follow-up merged PRs #63–#69 added lifecycle regression coverage, bounded atomic persistence, Windows-safe concurrent JSON replacement, archive/document hardening, video artifact validation and bounded cross-lecture evidence retrieval. These changes do not close owner-device, production, accessibility or incomplete-module gates.
+- Existing implementation/CI evidence recorded: 65.
+- Remaining implementation or real-world verification: 35.
+- Follow-up merged PRs #63–#72 added lifecycle regression coverage, bounded atomic persistence, Windows-safe concurrent JSON replacement, archive/document hardening, video artifact validation, bounded cross-lecture evidence retrieval, and the integrated learning workbench. These changes do not close owner-device, production, accessibility or incomplete-module gates.
 - The existing checkmarks do not imply successful owner-device execution or current production deployment.
 
 ## Release stop conditions
@@ -157,6 +157,6 @@ PR [#72](https://github.com/MOKOOLI/ai-student/pull/72) extends the existing 100
 - Performance Analyst: denominator-aware activity ratios; longitudinal, validated learning analytics remain open.
 - Added a responsive /workbench page and homepage navigation link for all five workflows.
 - Added a Playwright smoke path, API contract tests, and review-count validation. The earlier CI failure in the route-registration test was fixed by asserting the generated OpenAPI paths rather than internal route wrappers.
-- Current PR validation is still running; do not count these partial foundations as completed full product modules until the latest checks pass and the remaining export, model, audio, analytics, and device acceptance work is delivered.
+- PR #72 passed all eight PR checks (172 backend tests, 7 browser tests, TypeScript, production build, CodeQL and dependency audits). Post-merge checks are re-running on main. Local model, audio synthesis, analytics validation and owner-device acceptance remain open.
 
-The 100-task ledger remains **64 evidenced / 36 open**. This count is intentionally unchanged: the new work advances foundations for tasks 087–091 but does not satisfy their complete acceptance criteria. PR #72 has been merged to main as commit b6571fc98fe4ae9e2af0028dbbf49b728b863b9a. Post-merge GitHub Actions are re-running; the Vercel deployment check remains rate-limited.
+The 100-task ledger now records **65 evidenced / 35 open**. Task 089 is checked because editable PPTX export is implemented and tested; tasks 087, 088, 090 and 091 remain open because their full acceptance criteria are not yet met. PR #72 has been merged to main as commit b6571fc98fe4ae9e2af0028dbbf49b728b863b9a. Post-merge GitHub Actions are re-running; the Vercel deployment check remains rate-limited.
