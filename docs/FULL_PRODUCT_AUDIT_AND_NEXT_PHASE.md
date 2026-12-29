@@ -151,7 +151,7 @@ Validation on the PR head passed: 191 backend tests, 11 browser tests, TypeScrip
 
 ## Implementation update — verified local backup restore — 29 December 2026
 
-PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) adds a local ZIP restore flow to complement the existing export:
+PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) merged to main as `45317ec5efe5b7d3971b36ebe330225db29c5107`, adding a local ZIP restore flow to complement the existing export:
 - Multipart upload is streamed to a temporary file; extraction is performed manually into a staging directory, never with `extractall`.
 - Format/version, manifest, archive inventory, path safety, Windows portability, regular-file type, file count, expanded size, per-file size and SHA-256 are checked before destination writes.
 - Traversal, symlinks, encrypted/unsupported entries, duplicate/case-colliding paths, file/directory prefix collisions, corrupt archives and existing destination conflicts are rejected.
@@ -159,4 +159,4 @@ PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) adds a local ZIP restore
 - Writes use atomic per-file replacement. Handled failures trigger best-effort rollback of files and directories created by the current import. This is not a crash-proof whole-directory transaction.
 - The Persian RTL workbench exposes upload, restore, success and conflict states. No cloud service, external API, paid dependency or storage is introduced.
 
-The PR remains subject to CI. A one-click full-data deletion control, production deployment and Windows owner-device validation remain open.
+The PR head passed 213 backend tests, 12 browser tests, TypeScript/production build, npm and Python dependency audits, and both CodeQL analyses. Post-merge checks are running on the merge commit. A one-click full-data deletion control, production deployment and Windows owner-device validation remain open. The Vercel deployment check remains rate-limited; the new code is not confirmed live.
