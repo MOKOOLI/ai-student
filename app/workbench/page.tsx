@@ -50,7 +50,9 @@ export default function WorkbenchPage() {
   const [examCorrect, setExamCorrect] = useState(0);
   const [studyMinutes, setStudyMinutes] = useState(0);
   const [result, setResult] = useState<WorkbenchResult | null>(null);
-  const [revealed, setRevealed] = useState<number[]>([]);\n  const [languageAnswers, setLanguageAnswers] = useState<Record<string, string>>({});\n  const [languageChecks, setLanguageChecks] = useState<Record<string, {status: string; feedback: string}>>({});
+  const [revealed, setRevealed] = useState<number[]>([]);
+  const [languageAnswers, setLanguageAnswers] = useState<Record<string, string>>({});
+  const [languageChecks, setLanguageChecks] = useState<Record<string, {status: string; feedback: string}>>({});
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);

@@ -53,7 +53,7 @@ def _normalize_language_answer(value: str) -> str:
     import unicodedata
 
     normalized = unicodedata.normalize("NFKC", value).casefold()
-    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", normalized, flags=re.UNICODE)).strip()
+    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", normalized, flags=re.UNICODE)).strip()
 
 
 class PresentationRequest(SourceTextRequest):
