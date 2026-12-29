@@ -336,7 +336,7 @@ test("workbench synthesizes and downloads a local WAV chunk", async ({ page }) =
   await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
   await expect(page.getByText("Mitochondria generate ATP during cellular respiration.", { exact: true })).toBeVisible();
   await expect(page.getByLabel("صدای نصب‌شده روی سیستم")).toBeEnabled();
-  await page.getByRole("button", { name: "تولید فایل صوتی WAV" }).click();
+  await page.getByRole("button", { name: "تولید و پخش صوت" }).click();
   await expect(page.locator("audio")).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("link", { name: "دانلود فایل صوتی WAV" }).click();

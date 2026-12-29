@@ -353,11 +353,30 @@ def _synthesize_wav_bytes(payload: AudioSynthesisRequest) -> bytes:
 
 
 def _audio_revision_paths(revision_id: str) -> tuple[Path, Path]:
+    """Resolve an opaque ID only against existing, direct-child library entries.
+
+    The request value is never used to construct a filesystem path. Matching
+    directory entries are returned after their names have been compared to the
+    strict UUID filename grammar.
+    """
     if len(revision_id) != 32 or any(char not in "0123456789abcdef" for char in revision_id.lower()):
         raise HTTPException(status_code=400, detail="Invalid audio revision ID.")
     root = _AUDIO_LIBRARY_DIR.resolve()
-    audio_path, metadata_path = root / f"{revision_id}.wav", root / f"{revision_id}.json"
-    if audio_path.parent != root or metadata_path.parent != root:
+    audio_path: Path | None = None
+    metadata_path: Path | None = None
+    try:
+        for entry in root.iterdir():
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            if entry.name == f"{revision_id}.wav":
+                audio_path = entry
+            elif entry.name == f"{revision_id}.json":
+                metadata_path = entry
+    except FileNotFoundError:
+        pass
+    if audio_path is None or metadata_path is None:
+        raise HTTPException(status_code=404, detail="Audio revision was not found.")
+    if audio_path.parent.resolve() != root or metadata_path.parent.resolve() != root:
         raise HTTPException(status_code=400, detail="Invalid audio revision path.")
     return audio_path, metadata_path
 
