@@ -3881,13 +3881,52 @@ def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
             if (
                 not isinstance(session_id, str) or len(session_id) != 32
                 or not isinstance(session, dict)
+                or session.get("session_id") != session_id
+                or session.get("stage") not in {"awaiting_step", "solution_revealed"}
+                or not isinstance(session.get("question"), str) or not session["question"].strip()
+                or len(session["question"]) > 2000
+                or not isinstance(session.get("hint"), str) or len(session["hint"]) > 12000
                 or not isinstance(session.get("evidence"), list)
+                or not 1 <= len(session["evidence"]) <= 16
+                or any(not isinstance(item, dict) for item in session["evidence"])
                 or not isinstance(session.get("attempts", []), list)
+                or len(session.get("attempts", [])) > 8
+                or any(
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("learner_step"), str)
+                    or not isinstance(item.get("feedback"), str)
+                    for item in session.get("attempts", [])
+                )
+                or (
+                    session.get("stage") == "solution_revealed"
+                    and (not isinstance(session.get("solution"), str) or not session["solution"].strip())
+                )
             ):
-                raise ValueError("Practice session has an invalid shape.")
+                raise ValueError("Practice session has an invalid shape or state.")
         return value
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved practice sessions are invalid.") from exc
+
+
+def _write_library_practice_sessions(sessions: dict[str, dict[str, Any]]) -> None:
+    """Persist bounded practice state atomically so interrupted writes cannot truncate it."""
+    if len(sessions) > 100:
+        raise HTTPException(status_code=413, detail="Practice session store reached its 100-session limit.")
+    path = DATA_ROOT / "library_practice_sessions.json"
+    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(sessions, ensure_ascii=False, indent=2)
+    if len(serialized.encode("utf-8")) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Practice session store exceeds the 5 MiB safety limit.")
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(serialized, encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as exc:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail="Could not safely save practice sessions.") from exc
 
 
 def _collect_library_practice_evidence(question: str, max_lectures: int) -> tuple[list[dict[str, Any]], int, int]:
@@ -4032,9 +4071,7 @@ def start_library_practice(payload: LibraryPracticeStartRequest) -> dict[str, An
         "updated_at": now,
     }
     sessions = dict(list(sessions.items())[-100:])
-    DATA_ROOT.mkdir(parents=True, exist_ok=True)
-    store_path = DATA_ROOT / "library_practice_sessions.json"
-    store_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_library_practice_sessions(sessions)
     return {
         "session_id": session_id,
         "stage": "awaiting_step",
@@ -4087,9 +4124,7 @@ def submit_library_practice_step(payload: LibraryPracticeStepRequest) -> dict[st
     session["stage"] = "awaiting_step"
     session["updated_at"] = now
     sessions[payload.session_id] = session
-    (DATA_ROOT / "library_practice_sessions.json").write_text(
-        json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_library_practice_sessions(sessions)
     return {
         "session_id": payload.session_id,
         "stage": session["stage"],
