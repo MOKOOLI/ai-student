@@ -359,6 +359,20 @@ export default function WorkbenchPage() {
             <label className={styles.field}>صورت مسئله<textarea required minLength={8} maxLength={2000} rows={4} value={problem} onChange={(e) => setProblem(e.target.value)} placeholder="مثلاً چرا سرعت یک واکنش با افزایش دما تغییر می‌کند؟" /></label>
             <label className={styles.field}>اطلاعات و محدودیت‌های مسئله<textarea maxLength={8000} rows={3} value={context} onChange={(e) => setContext(e.target.value)} placeholder="داده‌ها، فرض‌ها، واحدها یا منابع در دسترس…" /></label>
             <label className={styles.field}>سطح یادگیرنده<select value={level} onChange={(e) => setLevel(e.target.value)}><option value="beginner">مقدماتی</option><option value="intermediate">متوسط</option><option value="advanced">پیشرفته</option></select></label>
+            <div className={styles.actions}>
+              <button type="button" onClick={startGroundedPractice} disabled={!problem.trim() || !!practiceBusy}>{practiceBusy === "start" ? "در حال جست‌وجوی منابع محلی…" : "شروع تمرین با منابع درس‌های من"}</button>
+              <button type="button" className={styles.secondaryButton} onClick={loadRecentPractice} disabled={!!practiceBusy}>{practiceBusy === "history" ? "در حال بازیابی…" : "تمرین‌های ذخیره‌شده"}</button>
+            </div>
+            {recentPractice.length > 0 && <div className={styles.recentPractice}>
+              <b>آخرین تمرین‌های ذخیره‌شده</b>
+              {recentPractice.map((item) => <div className={styles.recentPracticeRow} key={item.session_id}>
+                <button type="button" onClick={() => resumePractice(item.session_id)} disabled={!!practiceBusy}>
+                  <span>{item.question}</span><small>{item.attempt_count} گام · {item.stage === "solution_revealed" ? "توضیح نهایی دیده شده" : "در انتظار ادامه"}</small>
+                </button>
+                <button type="button" className={styles.deleteButton} aria-label="حذف تمرین ذخیره‌شده" onClick={() => deletePracticeSession(item.session_id)} disabled={!!practiceBusy}>حذف</button>
+              </div>)}
+            </div>}
+            {practiceError && <p className={styles.error} role="alert">{practiceError}</p>}
           </>}
           {sourceMode && <>
             <div className={styles.panelHead}><span>{mode === "language" ? "02 / ACTIVE RECALL" : mode === "presentation" ? "03 / PRESENTATION" : "04 / AUDIO LEARNING"}</span><h2>{mode === "language" ? "تمرین بازیابی فعال بساز" : mode === "presentation" ? "طرح اسلایدهای قابل ویرایش بساز" : "متن آموزشی شنیداری آماده کن"}</h2><p>{mode === "language" ? "تمرین‌ها مستقیماً از متن تو استخراج می‌شوند؛ پاسخ را اول خودت بازیابی کن." : mode === "presentation" ? "هر اسلاید به گزیده‌ای از متن ورودی متصل می‌ماند تا ردیابی منبع ممکن باشد." : "متن به قطعه‌های کوتاه مناسب گویندگی تقسیم می‌شود؛ تولید فایل صوتی هنوز انجام نمی‌شود."}</p></div>
