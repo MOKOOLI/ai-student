@@ -348,7 +348,7 @@ export default function WorkbenchPage() {
         <span className={styles.eyebrow}>AI STUDENT · LEARNING WORKBENCH</span>
         <h1>کارگاه یکپارچه یادگیری</h1>
         <p>پنج ابزار برای تمرین عمیق، بازیابی فعال، ساخت محتوای آموزشی و پایش فعالیت؛ با پردازش محلی و بدون API پولی.</p>
-        <div className={styles.privacy}><span /> محتوای این ابزارها به‌صورت پایدار ذخیره نمی‌شود · پردازش ابری غیرفعال</div>
+        <div className={styles.privacy}><span /> متن ورودی کارگاه ذخیره نمی‌شود؛ جلسه‌های تمرین فقط محلی ذخیره و قابل حذف‌اند · پردازش ابری غیرفعال</div>
       </header>
 
       <nav className={styles.tabs} aria-label="ابزارهای کارگاه یادگیری">
