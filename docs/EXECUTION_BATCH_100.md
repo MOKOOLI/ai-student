@@ -106,7 +106,7 @@
 - [ ] **077.** Test upload progress, cancellation, retry and recovery messaging.
 - [ ] **078.** Measure browser performance on desktop and mobile.
 - [ ] **079.** Measure local inference memory and thermal behavior.
-- [ ] **080.** Document backup, export and user-controlled deletion.
+- [x] **080.** Document backup, export and user-controlled deletion (local ZIP export, SHA-256 manifest, exclusion rules, limits, secure storage and manual local-directory removal documented; automated restore remains open).
 
 ## Twelve-module product completion
 
@@ -137,8 +137,8 @@
 ## Completion accounting
 
 - Total tracked tasks: 100.
-- Existing implementation/CI evidence recorded: 65.
-- Remaining implementation or real-world verification: 35.
+- Existing implementation/CI evidence recorded: 66.
+- Remaining implementation or real-world verification: 34.
 - Follow-up merged PRs #63–#72 added lifecycle regression coverage, bounded atomic persistence, Windows-safe concurrent JSON replacement, archive/document hardening, video artifact validation, bounded cross-lecture evidence retrieval, and the integrated learning workbench. These changes do not close owner-device, production, accessibility or incomplete-module gates.
 - The existing checkmarks do not imply successful owner-device execution or current production deployment.
 
@@ -160,6 +160,19 @@ PR [#72](https://github.com/MOKOOLI/ai-student/pull/72) extends the existing 100
 - PR #72 passed all eight PR checks (172 backend tests, 7 browser tests, TypeScript, production build, CodeQL and dependency audits). Post-merge checks are re-running on main. Local model, audio synthesis, analytics validation and owner-device acceptance remain open.
 
 The 100-task ledger now records **65 evidenced / 35 open**. Task 089 is checked because editable PPTX export is implemented and tested; tasks 087, 088, 090 and 091 remain open because their full acceptance criteria are not yet met. PR #72 has been merged to main as commit b6571fc98fe4ae9e2af0028dbbf49b728b863b9a. Post-merge GitHub Actions are re-running; the Vercel deployment check remains rate-limited.
+
+
+## Local data backup batch — 29 December 2026
+
+PR [#74](https://github.com/MOKOOLI/ai-student/pull/74) merged as `3c2861d5bf19297bb16c93ef4df94f78de690768`:
+- Added `GET /api/v1/data/backup`, a local ZIP export with versioned manifest and per-file SHA-256 checksums.
+- Bounded export to 5,000 files / 2 GiB; excluded hidden paths, cache/temp directories, lock/partial files and symbolic links; validated resolved paths before reading.
+- Added direct backup download to the RTL workbench.
+- Added six backend tests and one Playwright test; PR checks passed with 191 backend tests, 11 browser tests, web build/type checks, dependency audits and CodeQL.
+- Updated privacy and local readiness documentation. Backup is export-only; automated restore/import and one-click full-data deletion remain open.
+- Vercel deployment is not claimed; the deployment status remains subject to the previously observed free-tier rate limit.
+
+The evidence ledger is now **66/100 evidenced / 34 open**. This is a checklist count, not a percentage of overall product completion.
 
 
 ## Learning-loop and offline audio batch — 29 December 2026
