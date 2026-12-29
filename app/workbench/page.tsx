@@ -481,6 +481,23 @@ export default function WorkbenchPage() {
         </>}
         <p className={styles.footerNote}>روش تولید: {result.generation_method || result.format || "deterministic_activity_summary"} · داده‌های ورودی در این endpoint ذخیره نمی‌شوند.</p>
       </section>}
+      {mode === "problem" && practiceSession && <section className={styles.result} aria-live="polite">
+        <div className={styles.resultHead}><div><span className={styles.eyebrow}>SOURCE-GROUNDED LOCAL TUTOR</span><h2>تمرین مرحله‌ای از کتابخانهٔ درس‌ها</h2></div><span className={styles.localTag}>OLLAMA · LOCAL</span></div>
+        <p><b>مسئله:</b> {practiceSession.question}</p>
+        <div className={styles.notice}><b>راهنمای آغاز:</b> {practiceSession.hint}</div>
+        <div className={styles.practiceEvidence}><b>شواهدی که موتور انتخاب کرده است</b>
+          {(practiceSession.evidence || []).map((item: any) => <article key={item.evidence_id}><small>{item.evidence_id} · درس {String(item.job_id).slice(0, 8)} · {Math.floor(item.timestamp_seconds || 0)} ثانیه · {item.source}</small><p>{item.text}</p><span>واژه‌های منطبق: {(item.matched_terms || []).join("، ") || "—"}</span></article>)}
+        </div>
+        {(practiceSession.attempts || []).map((attempt: any, index: number) => <article className={styles.practiceAttempt} key={index}><b>گام تو · {index + 1}</b><p>{attempt.learner_step}</p><b>بازخورد مربی محلی</b><p>{attempt.feedback}</p></article>)}
+        {practiceSession.solution ? <div className={styles.notice}><b>توضیح مرحله‌ای:</b><p>{practiceSession.solution}</p></div> : <form onSubmit={submitGroundedStep} className={styles.practiceForm}>
+          <label className={styles.field}>گام بعدی استدلالت را بنویس<textarea value={practiceStepInput} onChange={(event) => setPracticeStepInput(event.target.value)} minLength={1} maxLength={2000} rows={3} placeholder="با اتکا به شواهد بالا، گام میانی خودت را توضیح بده…" /></label>
+          <div className={styles.actions}><button type="submit" disabled={!practiceStepInput.trim() || !!practiceBusy || (practiceSession.attempts || []).length >= 8}>{practiceBusy === "step" ? "در حال بررسی گام…" : "ثبت و دریافت بازخورد"}</button><button type="button" className={styles.secondaryButton} onClick={revealGroundedSolution} disabled={!(practiceSession.attempts || []).length || !!practiceBusy}>{practiceBusy === "solution" ? "در حال آماده‌سازی…" : "نمایش توضیح کامل"}</button></div>
+          <small>توضیح کامل فقط پس از ثبت حداقل یک گام در دسترس است؛ حداکثر ۸ گام برای هر جلسه.</small>
+        </form>}
+        {practiceError && <p className={styles.error} role="alert">{practiceError}</p>}
+        <div className={styles.actions}><button type="button" className={styles.secondaryButton} onClick={() => deletePracticeSession(practiceSession.session_id)} disabled={!!practiceBusy}>حذف این جلسه از حافظهٔ محلی</button></div>
+        <p className={styles.footerNote}>جلسه روی دستگاه ذخیره می‌شود تا پس از بستن صفحه قابل بازیابی باشد. پاسخ‌ها فقط با شواهد بازیابی‌شده از درس‌های محلی ساخته می‌شوند؛ صحت علمی مستقل تضمین نمی‌شود.</p>
+      </section>}
       <footer className={styles.footer}>AI Student · یادگیری عمیق، بازیابی فعال و پردازش محلی</footer>
     </main>
   );
