@@ -2678,7 +2678,7 @@ def submit_quiz_attempt(job_id: str, payload: QuizAttemptRequest) -> dict[str, A
         "submitted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     attempts.append(record)
-    attempts_path.write_text(json.dumps(attempts[-1000:], ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(attempts_path, attempts[-1000:], error_detail="Could not safely save quiz attempts.")
     return {
         **record,
         "correct_answer": item["correct_answer"],
@@ -2734,9 +2734,16 @@ def _exam_source_evidence(job_id: str) -> list[dict[str, Any]]:
 def _read_exam_sessions(job_dir: Path) -> list[dict[str, Any]]:
     path = job_dir / "exam_sessions.json"
     try:
+        if path.is_file() and path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Exam session store exceeds 5 MiB.")
         value = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
-        if not isinstance(value, list):
-            raise ValueError("Exam sessions must be a list.")
+        if not isinstance(value, list) or len(value) > 20:
+            raise ValueError("Exam sessions must be a list of at most 20 records.")
+        if any(not isinstance(item, dict) or not isinstance(item.get("session_id"), str)
+               or not isinstance(item.get("questions"), list)
+               or not isinstance(item.get("attempts", []), list)
+               for item in value):
+            raise ValueError("Exam session has an invalid shape.")
         return value
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved exam sessions are invalid.") from exc
@@ -2840,7 +2847,7 @@ def generate_ai_exam(job_id: str, payload: ExamGenerateRequest) -> dict[str, Any
     job_dir = JOB_DIR / job_id
     sessions = _read_exam_sessions(job_dir)
     sessions.append(session)
-    (job_dir / "exam_sessions.json").write_text(json.dumps(sessions[-20:], ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(job_dir / "exam_sessions.json", sessions[-20:], error_detail="Could not safely save exam sessions.")
     return {
         "status": "generated",
         "session_id": session_id,
@@ -3024,9 +3031,7 @@ def generate_library_exam(payload: LibraryExamGenerateRequest) -> dict[str, Any]
     sessions = _read_library_exam_sessions()
     sessions.append(session)
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
-    (DATA_ROOT / "library_exam_sessions.json").write_text(
-        json.dumps(sessions[-100:], ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_json_atomically(DATA_ROOT / "library_exam_sessions.json", sessions[-100:], error_detail="Could not safely save library exam sessions.")
     return {
         "status": "generated",
         "session_id": session_id,
@@ -3068,9 +3073,7 @@ def submit_library_exam_attempt(payload: ExamAttemptRequest) -> dict[str, Any]:
         "submitted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     session.setdefault("attempts", []).append(attempt)
-    (DATA_ROOT / "library_exam_sessions.json").write_text(
-        json.dumps(sessions[-100:], ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_json_atomically(DATA_ROOT / "library_exam_sessions.json", sessions[-100:], error_detail="Could not safely save library exam sessions.")
     return {
         **attempt,
         "correct_option_index": question["correct_option_index"],
@@ -3107,7 +3110,7 @@ def submit_ai_exam_attempt(job_id: str, payload: ExamAttemptRequest) -> dict[str
         "submitted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     session.setdefault("attempts", []).append(attempt)
-    (job_dir / "exam_sessions.json").write_text(json.dumps(sessions[-20:], ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(job_dir / "exam_sessions.json", sessions[-20:], error_detail="Could not safely save exam sessions.")
     return {
         **attempt,
         "correct_option_index": question["correct_option_index"],
@@ -3793,9 +3796,14 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     sessions_path = DATA_ROOT / "library_tutor_sessions.json"
     try:
+        if sessions_path.is_file() and sessions_path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Library tutor session store exceeds 5 MiB.")
         sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
-        if not isinstance(sessions, dict):
-            raise ValueError("Invalid library tutor session store")
+        if not isinstance(sessions, dict) or len(sessions) > 100:
+            raise ValueError("Invalid or oversized library tutor session store")
+        if any(not isinstance(key, str) or len(key) != 32 or not isinstance(value, dict)
+               or not isinstance(value.get("messages", []), list) for key, value in sessions.items()):
+            raise ValueError("Invalid library tutor session record")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved library tutor sessions are invalid.") from exc
 
@@ -3850,7 +3858,7 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
          "evidence_ids": [item["evidence_id"] for item in evidence]},
     ]
     sessions[session_id] = {"messages": messages[-20:], "updated_at": now}
-    sessions_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(sessions_path, sessions, error_detail="Could not safely save tutor sessions.")
     return {
         "session_id": session_id,
         "answer": answer,
@@ -3865,6 +3873,24 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
         "limitation": "Answers use keyword-retrieved transcript/OCR excerpts from recent local lectures. Retrieval can miss synonyms and relevant passages; verify important claims against each original lecture.",
     }
 
+
+
+def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 * 1024, error_detail: str = "Could not safely save local learning data.") -> None:
+    """Write bounded JSON with replace semantics so a failed write preserves the prior file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(value, ensure_ascii=False, indent=2)
+    if len(serialized.encode("utf-8")) > max_bytes:
+        raise HTTPException(status_code=413, detail="Local learning data exceeds its safety limit.")
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(serialized, encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as exc:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail=error_detail) from exc
 
 
 def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
@@ -4289,9 +4315,14 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
     base_url, model = _local_ollama_config()
     sessions_path = job_dir / "tutor_sessions.json"
     try:
+        if sessions_path.is_file() and sessions_path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Tutor session store exceeds 5 MiB.")
         sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
-        if not isinstance(sessions, dict):
-            raise ValueError("Invalid tutor session store")
+        if not isinstance(sessions, dict) or len(sessions) > 100:
+            raise ValueError("Invalid or oversized tutor session store")
+        if any(not isinstance(key, str) or len(key) != 32 or not isinstance(value, dict)
+               or not isinstance(value.get("messages", []), list) for key, value in sessions.items()):
+            raise ValueError("Invalid tutor session record")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="Saved tutor sessions are invalid.") from exc
 
@@ -4354,7 +4385,7 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
          "evidence_ids": [item["evidence_id"] for item in evidence]},
     ]
     sessions[session_id] = {"messages": messages[-20:], "updated_at": now}
-    sessions_path.write_text(json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(sessions_path, sessions, error_detail="Could not safely save tutor sessions.")
     return {
         "job_id": job_id,
         "session_id": session_id,
