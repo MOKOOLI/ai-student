@@ -1138,7 +1138,7 @@ def get_video_timeline(job_id: str) -> dict[str, Any]:
 
     try:
         if transcript_path.is_file():
-            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 start_seconds = float(segment["start"])
                 end_seconds = float(segment["end"])
@@ -1736,7 +1736,7 @@ def build_lecture_knowledge_graph(
                     evidence_segments.append({"timestamp_seconds": float(item["start"]), "source": "speech transcript", "text": content})
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
+            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
             for item in ocr.get("results", []):
                 content = str(item.get("text", "")).strip()
                 if content:
@@ -3783,13 +3783,14 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
             if not path.is_file():
                 continue
             try:
-                if path.stat().st_size > 20 * 1024 * 1024:
-                    raise ValueError("Lecture evidence file exceeds the 20 MiB practice retrieval limit.")
-                stored = json.loads(path.read_text(encoding="utf-8"))
+                artifact_type = "transcript" if collection == "segments" else "ocr"
+                stored = _read_bounded_json_file(path, artifact_type=artifact_type)
                 records = stored.get(collection, [])
                 if not isinstance(records, list):
                     raise ValueError("Invalid evidence collection")
                 for record in records:
+                    if len(evidence) >= 2_000:
+                        break
                     if not isinstance(record, dict):
                         continue
                     content = str(record.get("text", "")).strip()
@@ -3808,6 +3809,8 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 skipped_lectures += 1
                 continue
+            if len(evidence) >= 2_000:
+                break
 
     evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["job_id"], item["timestamp_seconds"]))
     evidence = evidence[:16]
