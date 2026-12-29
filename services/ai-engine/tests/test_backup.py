@@ -49,6 +49,8 @@ def test_backup_excludes_temp_cache_hidden_and_lock_files(backup_client):
     (root / "jobs" / "state.json.tmp").write_text("partial", encoding="utf-8")
     (root / "jobs" / "state.json.lock").write_text("lock", encoding="utf-8")
     (root / "jobs" / ".private-cache").write_text("hidden", encoding="utf-8")
+    (root / ".private-folder").mkdir()
+    (root / ".private-folder" / "secret.txt").write_text("hidden directory content", encoding="utf-8")
     (root / "jobs" / "state.json").write_text('{"ok":true}', encoding="utf-8")
 
     response = client.get("/api/v1/data/backup")
