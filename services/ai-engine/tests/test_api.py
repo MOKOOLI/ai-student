@@ -2998,3 +2998,26 @@ def test_library_practice_store_uses_unique_temporary_files(client, monkeypatch)
     store = main.DATA_ROOT / "library_practice_sessions.json"
     assert json.loads(store.read_text(encoding="utf-8"))[session_id]["question"] == session["question"]
     assert list(main.DATA_ROOT.glob("library_practice_sessions.json.*.tmp")) == []
+
+
+def test_library_practice_caps_persisted_matched_terms(client, monkeypatch):
+    job_id = "9" * 32
+    folder = main.JOB_DIR / job_id
+    folder.mkdir(parents=True)
+    (folder / "source.mp4").write_bytes(b"video")
+    terms = [f"concept{index}" for index in range(30)]
+    (folder / "transcript.json").write_text(json.dumps({
+        "segments": [{"start": 4, "text": " ".join(terms) + " appear in this lecture excerpt."}],
+    }), encoding="utf-8")
+    monkeypatch.setenv("AI_STUDENT_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-model")
+    _fake_ollama(monkeypatch, "Start by selecting one supported concept.")
+    response = client.post("/api/v1/library/practice", json={
+        "question": "Explain " + " ".join(terms),
+        "max_lectures": 1,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["evidence"][0]["matched_terms"]) == 20
+    restored = client.get(f"/api/v1/library/practice/sessions/{body['session_id']}")
+    assert restored.status_code == 200
