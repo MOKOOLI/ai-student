@@ -768,7 +768,7 @@ _WINDOWS_RESERVED_NAMES = {
 
 def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any], list[tuple[zipfile.ZipInfo, str, int, str]]]:
     infos = archive.infolist()
-    if len(infos) < 2 or len(infos) > MAX_BACKUP_FILES + 1:
+    if len(infos) < 1 or len(infos) > MAX_BACKUP_FILES + 1:
         raise HTTPException(status_code=422, detail="Backup archive has an invalid number of entries.")
     names = [info.filename for info in infos]
     if len(names) != len(set(names)) or names.count("manifest.json") != 1:
@@ -787,7 +787,7 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
     if not isinstance(manifest, dict) or manifest.get("format") != "ai-student-local-backup" or manifest.get("format_version") != 1:
         raise HTTPException(status_code=422, detail="Unsupported backup format or version.")
     entries = manifest.get("files")
-    if not isinstance(entries, list) or not 0 < len(entries) <= MAX_BACKUP_FILES:
+    if not isinstance(entries, list) or len(entries) > MAX_BACKUP_FILES:
         raise HTTPException(status_code=422, detail="Backup manifest has an invalid file list.")
     if type(manifest.get("file_count")) is not int or manifest["file_count"] != len(entries):
         raise HTTPException(status_code=422, detail="Backup manifest file count does not match.")
