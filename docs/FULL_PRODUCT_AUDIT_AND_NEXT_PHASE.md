@@ -160,3 +160,10 @@ PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) merged to main as `45317
 - The Persian RTL workbench exposes upload, restore, success and conflict states. No cloud service, external API, paid dependency or storage is introduced.
 
 The PR head passed 213 backend tests, 12 browser tests, TypeScript/production build, npm and Python dependency audits, and both CodeQL analyses. Post-merge checks are running on the merge commit. A one-click full-data deletion control, production deployment and Windows owner-device validation remain open. The Vercel deployment check remains rate-limited; the new code is not confirmed live.
+
+
+## Implementation update — scanned-PDF OCR — 29 December 2026
+
+PR [#80](https://github.com/MOKOOLI/ai-student/pull/80) merged as `aadafb76429e513f3e7ee5b365d5659da568e028`. The document library now supports bounded rasterization of selected PDF pages and optional local Tesseract OCR, with page/line provenance and uncertain-text metadata. It limits each request to 20 pages, validates PDF structure and encryption state, and caps upload size, page count, pixel count, processing time and OCR output. The UI exposes page-range and language selection.
+
+The PR passed 223 backend tests, browser smoke, web TypeScript/production build, dependency audits and CodeQL. CI mocks the rendering and OCR engines. Actual Windows PDFium/Tesseract operation, Persian/English language-pack availability and representative OCR quality remain owner-device checks. Complex layout reconstruction, tables, handwriting and reading-order fidelity are not claimed. Production deployment remains unconfirmed.
