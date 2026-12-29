@@ -455,10 +455,23 @@ export default function WorkbenchPage() {
           <div className={styles.actions}><button type="button" onClick={exportPresentation} disabled={exporting}>{exporting ? "در حال ساخت فایل…" : "دریافت فایل پاورپوینت قابل ویرایش"} ↧</button><span>ساخت فایل به‌صورت محلی و بدون ذخیره دائمی</span></div>
         </>}
         {mode === "audio" && <>
-          <p className={styles.notice}>متن آماده گویندگی است؛ فایل صوتی تولید نشده است.</p>
-          <div className={styles.exerciseList}>{result.chunks?.map((chunk: any, index: number) => <article className={styles.exercise} key={chunk.chunk ?? index}>
-            <span className={styles.eyebrow}>بخش {chunk.chunk ?? index + 1}</span><p>{chunk.text ?? chunk.narration ?? JSON.stringify(chunk)}</p>
+          <p className={styles.notice}>هر قطعه را با صدای نصب‌شده روی همین رایانه به WAV تبدیل کن. هیچ سرویس آنلاین یا مدل ابری استفاده نمی‌شود؛ کیفیت و زبان به صدای محلی سیستم بستگی دارد.</p>
+          <div className={styles.exerciseList}>{result.chunks?.map((chunk: any, index: number) => <article className={styles.exercise} key={chunk.index ?? index}>
+            <span className={styles.eyebrow}>بخش {chunk.index ?? index + 1} · حدود {chunk.estimated_seconds_at_150_wpm || "—"} ثانیه</span><p>{chunk.text ?? chunk.narration ?? JSON.stringify(chunk)}</p>
           </article>)}</div>
+          <div className={styles.audioControls}>
+            <label className={styles.field}>قطعهٔ موردنظر<select value={audioChunkIndex} onChange={(event) => { setAudioChunkIndex(Number(event.target.value)); setAudioUrl(""); }}>
+              {(result.chunks || []).map((chunk: any, index: number) => <option key={chunk.index ?? index} value={index}>بخش {chunk.index ?? index + 1}</option>)}
+            </select></label>
+            <label className={styles.field}>صدای نصب‌شده روی سیستم<select value={audioVoiceId} onChange={(event) => setAudioVoiceId(event.target.value)} disabled={audioVoiceStatus !== "ready"}>
+              {audioVoices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
+            </select></label>
+            <button type="button" onClick={synthesizeAudioChunk} disabled={audioBusy || audioVoiceStatus !== "ready" || !result.chunks?.[audioChunkIndex]?.text}>{audioBusy ? "در حال تولید صوت محلی…" : "تولید فایل صوتی WAV"}</button>
+            {audioVoiceStatus === "loading" && <small>در حال شناسایی صداهای نصب‌شده…</small>}
+            {audioVoiceStatus === "unavailable" && <small>برای فعال‌سازی، بستهٔ اختیاری requirements-audio.txt را نصب کن.</small>}
+            {audioError && <p className={styles.error} role="alert">{audioError}</p>}
+            {audioUrl && <div className={styles.audioPlayer}><audio controls src={audioUrl}>مرورگر شما پخش صوت را پشتیبانی نمی‌کند.</audio><a href={audioUrl} download={"ai-student-audio-part-" + (audioChunkIndex + 1) + ".wav"}>دانلود فایل صوتی WAV</a></div>}
+          </div>
         </>}
         {mode === "performance" && <>
           <div className={styles.metricsGrid}>
