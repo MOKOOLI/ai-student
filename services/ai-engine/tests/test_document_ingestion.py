@@ -372,11 +372,7 @@ def _make_test_pdf() -> bytes:
 def _mock_pdfium(monkeypatch):
     import sys
     import types
-    from PIL import Image
-
     class Bitmap:
-        def to_pil(self):
-            return Image.new("RGB", (32, 32), "white")
         def close(self):
             return None
 
@@ -404,6 +400,7 @@ def _mock_pdfium(monkeypatch):
 def test_scanned_pdf_ocr_indexes_selected_pages_with_page_provenance(tmp_path, monkeypatch):
     monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
     _mock_pdfium(monkeypatch)
+    monkeypatch.setattr(document_ingestion, "_render_pdf_page_for_ocr", lambda pdf, page: b"rendered-page")
     monkeypatch.setattr(
         document_ingestion,
         "_ocr_image_blocks",
