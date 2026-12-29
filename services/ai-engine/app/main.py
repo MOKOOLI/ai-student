@@ -4297,17 +4297,20 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
     lecture_evidence_count = len(evidence)
     research_document_count = 0
     if payload.include_research and RESEARCH_DIR.is_dir():
-        for path in RESEARCH_DIR.glob("*/document.json"):
+        research_paths = sorted(RESEARCH_DIR.glob("*/document.json"), key=lambda item: item.parent.name)[:MAX_RESEARCH_INDEX_DOCUMENTS]
+        for path in research_paths:
             try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
-                metadata = stored.get("metadata", {})
+                stored = _load_research_document(path.parent.name)
+                metadata = stored["metadata"]
                 document_id = str(metadata.get("document_id", path.parent.name))
                 if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
                     continue
                 research_document_count += 1
                 sections = stored.get("sections", []) if isinstance(stored.get("sections", []), list) else []
-                for page in stored.get("pages", []) if isinstance(stored.get("pages", []), list) else []:
-                    content = str(page.get("text", "")).strip()
+                for page in stored["pages"]:
+                    if len(evidence) >= 2_000:
+                        break
+                    content = page.get("text", "").strip()
                     matched = sorted({token for token in tokens if token in content.casefold()})
                     if not matched:
                         continue
@@ -4331,8 +4334,10 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
                         "text": content[:1800],
                         "matched_terms": matched,
                     })
-            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError, HTTPException):
                 continue
+            if len(evidence) >= 2_000:
+                break
 
     evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["timestamp_seconds"]))
     evidence = evidence[:12]
