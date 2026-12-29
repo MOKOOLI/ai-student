@@ -2,7 +2,7 @@
 
 **Purpose:** one consolidated execution ledger for the next release cycle. This is an evidence-based checklist, not a claim that all tasks are complete. `[x]` means implementation/automated evidence is already recorded in the repository snapshot; `[ ]` means work or real-world verification remains. The owner-device tasks cannot be honestly marked complete from GitHub CI alone.
 
-**Baseline reviewed:** `main` at `107134be99b8375b55b75b964933f9a15486693b` (2026-12-22). **Release posture:** not yet release-ready; production deployment and local runtime gates remain open. **Constraints:** local-first, free-first, no paid APIs/cloud inference without explicit approval.
+**Baseline reviewed:** `main` at `01d52f6a7dfeef68d072f5e3c188eb77bc23b44b` (2026-12-29; follow-up security and persistence PRs included). **Release posture:** not yet release-ready; production deployment and local runtime gates remain open. **Constraints:** local-first, free-first, no paid APIs/cloud inference without explicit approval.
 
 ## Repository and reproducibility
 
@@ -92,8 +92,8 @@
 - [x] **066.** Verify no paid API or hosted model fallback is introduced.
 - [x] **067.** Document known Pillow CVE exception and removal condition.
 - [ ] **068.** Retest Pillow audit when upstream patched release is available.
-- [ ] **069.** Test interrupted JSON-store writes and recovery.
-- [ ] **070.** Test concurrent session-store writes and document single-user boundary.
+- [x] **069.** Test interrupted JSON-store writes and recovery (atomic replacement; size-limit failures preserve the prior valid file; regression coverage in the persistence hardening PRs).
+- [x] **070.** Test concurrent session-store writes and document single-user boundary (concurrent replacement regression test and explicit single-process/single-user limitation in README).
 
 ## Deployment and operations
 
@@ -137,8 +137,9 @@
 ## Completion accounting
 
 - Total tracked tasks: 100.
-- Existing implementation/CI evidence recorded: 62.
-- Remaining implementation or real-world verification: 38.
+- Existing implementation/CI evidence recorded: 64.
+- Remaining implementation or real-world verification: 36.
+- Follow-up merged PRs #63–#69 added lifecycle regression coverage, bounded atomic persistence, Windows-safe concurrent JSON replacement, archive/document hardening, video artifact validation and bounded cross-lecture evidence retrieval. These changes do not close owner-device, production, accessibility or incomplete-module gates.
 - The existing checkmarks do not imply successful owner-device execution or current production deployment.
 
 ## Release stop conditions
