@@ -1,4 +1,7 @@
+from io import BytesIO
+
 from fastapi.testclient import TestClient
+from pptx import Presentation
 
 from app.main import app
 
@@ -125,3 +128,21 @@ def test_performance_rejects_more_completed_reviews_than_due():
     })
     assert response.status_code == 422
     assert "reviews_completed cannot exceed reviews_due" in str(response.json()["detail"])
+
+
+def test_presentation_export_returns_an_editable_powerpoint_file():
+    response = client.post("/api/v1/workbench/presentation-pptx", json={
+        "title": "Cell Biology",
+        "text": "Cells contain a membrane. Mitochondria generate ATP. Ribosomes synthesize proteins.",
+        "slide_count": 4,
+    })
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    )
+    deck = Presentation(BytesIO(response.content))
+    assert len(deck.slides) == 4
+    assert deck.slides[0].shapes.title.text == "Cell Biology"
+    assert "Source excerpt:" in " ".join(
+        shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame
+    )
