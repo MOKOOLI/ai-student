@@ -6,7 +6,6 @@ answers, language proficiency, psychometric validity, or mastery.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from typing import Any
 
 from fastapi import APIRouter
