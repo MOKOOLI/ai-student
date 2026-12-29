@@ -20,6 +20,29 @@ def client(tmp_path, monkeypatch):
     return TestClient(main.app)
 
 
+
+def test_atomic_json_writer_preserves_previous_file_on_size_limit(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_text('{"valid": true}', encoding="utf-8")
+
+    with pytest.raises(main.HTTPException) as exc:
+        main._write_json_atomically(path, {"payload": "x" * 100}, max_bytes=32)
+
+    assert exc.value.status_code == 413
+    assert json.loads(path.read_text(encoding="utf-8")) == {"valid": True}
+    assert not path.with_name(path.name + ".tmp").exists()
+
+
+def test_atomic_json_writer_replaces_file_with_valid_json(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_text('{"old": true}', encoding="utf-8")
+
+    main._write_json_atomically(path, {"new": ["ok"]})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"new": ["ok"]}
+    assert not path.with_name(path.name + ".tmp").exists()
+
+
 def test_health_reports_local_mode(client, monkeypatch):
     monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
     response = client.get("/health")
