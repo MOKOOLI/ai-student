@@ -4169,9 +4169,7 @@ def reveal_library_practice_solution(payload: LibraryPracticeSolutionRequest) ->
     session["solution"] = solution
     session["updated_at"] = now
     sessions[payload.session_id] = session
-    (DATA_ROOT / "library_practice_sessions.json").write_text(
-        json.dumps(sessions, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    _write_library_practice_sessions(sessions)
     return {
         "session_id": payload.session_id,
         "stage": "solution_revealed",
