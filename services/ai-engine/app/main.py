@@ -2010,8 +2010,8 @@ def build_research_knowledge_graph(
     ) if RESEARCH_DIR.is_dir() else []
     for path in document_paths[:max_documents]:
         try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
-            metadata = stored.get("metadata", {})
+            stored = _load_research_document(path.parent.name)
+            metadata = stored["metadata"]
             document_id = str(metadata.get("document_id", path.parent.name))
             if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
                 continue
@@ -2064,7 +2064,7 @@ def build_research_knowledge_graph(
                 for left_index, left in enumerate(sorted(set(page_keys))):
                     for right in sorted(set(page_keys))[left_index + 1:]:
                         add_edge(left, right, "co-mentioned-on-research-page", page_evidence)
-        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError, HTTPException):
             continue
 
     office_paths = sorted(
@@ -2081,11 +2081,8 @@ def build_research_knowledge_graph(
     }
     for path in office_paths[:max_documents]:
         try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
-            metadata = stored.get("metadata", {})
-            blocks = stored.get("blocks", [])
-            if not isinstance(metadata, dict) or not isinstance(blocks, list):
-                continue
+            stored = _read_stored_document(path)
+            metadata, blocks = stored["metadata"], stored["blocks"]
             document_id = str(metadata.get("document_id", path.stem))
             if len(document_id) != 32 or any(char not in "0123456789abcdef" for char in document_id.lower()):
                 continue
