@@ -160,6 +160,8 @@ def test_workbench_endpoints_are_registered():
         "/api/v1/workbench/performance",
         "/api/v1/workbench/audio-voices",
         "/api/v1/workbench/audio-wav",
+        "/api/v1/workbench/audio-revisions",
+        "/api/v1/workbench/audio-revisions/{revision_id}/audio",
     }.issubset(paths)
 
 
@@ -307,3 +309,63 @@ def test_local_audio_synthesis_rejects_blank_text_and_non_finite_volume():
             text="This is a short offline speech synthesis test.",
             volume=float("nan"),
         )
+
+
+
+def test_audio_revision_library_saves_lists_downloads_and_deletes_locally(monkeypatch, tmp_path):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    import app.learning_workbench as workbench
+    monkeypatch.setattr(workbench, "_AUDIO_LIBRARY_DIR", tmp_path / "audio_revisions")
+    payload = {"title": "Cell biology review", "source_title": "Lecture 4", "chunk_index": 2,
+        "text": "Mitochondria generate cellular energy.", "voice_id": "local-voice-1", "rate": 175, "volume": 0.9}
+    saved = client.post("/api/v1/workbench/audio-revisions", json=payload)
+    assert saved.status_code == 201
+    metadata = saved.json()
+    assert metadata["title"] == "Cell biology review" and metadata["source_title"] == "Lecture 4"
+    assert metadata["chunk_index"] == 2 and metadata["cloud_processing"] is False and metadata["sha256"]
+    listed = client.get("/api/v1/workbench/audio-revisions")
+    assert listed.status_code == 200 and listed.json()["count"] == 1
+    downloaded = client.get(f"/api/v1/workbench/audio-revisions/{metadata['revision_id']}/audio")
+    assert downloaded.status_code == 200 and downloaded.content[:4] == b"RIFF" and downloaded.content[8:12] == b"WAVE"
+    deleted = client.delete(f"/api/v1/workbench/audio-revisions/{metadata['revision_id']}")
+    assert deleted.status_code == 200 and deleted.json()["deleted"] is True
+    assert client.get(f"/api/v1/workbench/audio-revisions/{metadata['revision_id']}/audio").status_code == 404
+    assert list((tmp_path / "audio_revisions").iterdir()) == []
+
+
+def test_audio_revision_library_rejects_invalid_ids_and_malformed_requests(monkeypatch, tmp_path):
+    import app.learning_workbench as workbench
+    monkeypatch.setattr(workbench, "_AUDIO_LIBRARY_DIR", tmp_path / "audio_revisions")
+    assert client.get("/api/v1/workbench/audio-revisions/not-an-id/audio").status_code == 400
+    assert client.delete("/api/v1/workbench/audio-revisions/not-an-id").status_code == 400
+    assert client.post("/api/v1/workbench/audio-revisions", json={"title": "Bad", "text": "x" * 6001}).status_code == 422
+
+
+def test_audio_revision_integrity_failure_is_rejected(monkeypatch, tmp_path):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    import app.learning_workbench as workbench
+    monkeypatch.setattr(workbench, "_AUDIO_LIBRARY_DIR", tmp_path / "audio_revisions")
+    saved = client.post("/api/v1/workbench/audio-revisions", json={"title": "Integrity", "text": "A short audio revision integrity test."})
+    assert saved.status_code == 201
+    revision_id = saved.json()["revision_id"]
+    (tmp_path / "audio_revisions" / f"{revision_id}.wav").write_bytes(b"corrupt")
+    assert client.get(f"/api/v1/workbench/audio-revisions/{revision_id}/audio").status_code == 500
+
+
+def test_audio_revision_library_enforces_item_and_storage_quotas(monkeypatch, tmp_path):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    import app.learning_workbench as workbench
+    monkeypatch.setattr(workbench, "_AUDIO_LIBRARY_DIR", tmp_path / "audio_revisions")
+    monkeypatch.setattr(workbench, "_AUDIO_REVISION_MAX_ITEMS", 0)
+    full = client.post("/api/v1/workbench/audio-revisions", json={"title": "Quota", "text": "A valid audio quota test passage."})
+    assert full.status_code == 413
+    assert not (tmp_path / "audio_revisions").exists() or list((tmp_path / "audio_revisions").iterdir()) == []
+
+    monkeypatch.setattr(workbench, "_AUDIO_REVISION_MAX_ITEMS", 100)
+    monkeypatch.setattr(workbench, "_AUDIO_REVISION_MAX_TOTAL_BYTES", 1)
+    too_large = client.post("/api/v1/workbench/audio-revisions", json={"title": "Quota", "text": "A valid audio quota test passage."})
+    assert too_large.status_code == 413
+    assert list((tmp_path / "audio_revisions").iterdir()) == []

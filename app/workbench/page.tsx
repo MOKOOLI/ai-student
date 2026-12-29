@@ -73,6 +73,8 @@ export default function WorkbenchPage() {
   const [audioUrl, setAudioUrl] = useState("");
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState("");
+  const [audioRevisions, setAudioRevisions] = useState<WorkbenchResult[]>([]);
+  const [audioLibraryBusy, setAudioLibraryBusy] = useState(false);
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreMessage, setRestoreMessage] = useState("");
@@ -82,6 +84,12 @@ export default function WorkbenchPage() {
     if (mode !== "audio") return;
     let active = true;
     setAudioVoiceStatus("loading");
+    setAudioLibraryBusy(true);
+    fetch(API + "/api/v1/workbench/audio-revisions?limit=30")
+      .then(async response => { const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "کتابخانه صوتی بارگذاری نشد."); return body; })
+      .then(body => { if (active) setAudioRevisions(Array.isArray(body.revisions) ? body.revisions : []); })
+      .catch(cause => { if (active) setAudioError(cause instanceof Error ? cause.message : "کتابخانه صوتی در دسترس نیست."); })
+      .finally(() => { if (active) setAudioLibraryBusy(false); });
     fetch(API + "/api/v1/workbench/audio-voices")
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
@@ -283,6 +291,40 @@ export default function WorkbenchPage() {
     } finally {
       setAudioBusy(false);
     }
+  }
+
+
+  async function loadAudioRevisions() {
+    setAudioLibraryBusy(true);
+    try {
+      const response = await fetch(API + "/api/v1/workbench/audio-revisions?limit=30");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "کتابخانه صوتی بارگذاری نشد.");
+      setAudioRevisions(Array.isArray(body.revisions) ? body.revisions : []);
+    } catch (cause) { setAudioError(cause instanceof Error ? cause.message : "کتابخانه صوتی در دسترس نیست."); }
+    finally { setAudioLibraryBusy(false); }
+  }
+
+  async function saveAudioRevision() {
+    const chunk = result?.chunks?.[audioChunkIndex];
+    if (!chunk?.text) return;
+    setAudioBusy(true); setAudioError("");
+    try {
+      const saved = await post("audio-revisions", { title: (title || "مرور شنیداری") + " · بخش " + (audioChunkIndex + 1), source_title: title, chunk_index: audioChunkIndex + 1, text: chunk.text, voice_id: audioVoiceId || null, rate: 170, volume: 1.0 });
+      setAudioRevisions(current => [saved, ...current.filter(item => item.revision_id !== saved.revision_id)].slice(0, 30));
+    } catch (cause) { setAudioError(cause instanceof Error ? cause.message : "ذخیره صوت انجام نشد."); }
+    finally { setAudioBusy(false); }
+  }
+
+  async function deleteAudioRevision(revisionId: string) {
+    setAudioLibraryBusy(true); setAudioError("");
+    try {
+      const response = await fetch(API + "/api/v1/workbench/audio-revisions/" + encodeURIComponent(revisionId), { method: "DELETE" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "حذف فایل صوتی انجام نشد.");
+      setAudioRevisions(current => current.filter(item => item.revision_id !== revisionId));
+    } catch (cause) { setAudioError(cause instanceof Error ? cause.message : "حذف فایل صوتی انجام نشد."); }
+    finally { setAudioLibraryBusy(false); }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -545,12 +587,14 @@ export default function WorkbenchPage() {
             <label className={styles.field}>صدای نصب‌شده روی سیستم<select value={audioVoiceId} onChange={(event) => setAudioVoiceId(event.target.value)} disabled={audioVoiceStatus !== "ready"}>
               {audioVoices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
             </select></label>
-            <button type="button" onClick={synthesizeAudioChunk} disabled={audioBusy || audioVoiceStatus !== "ready" || !result.chunks?.[audioChunkIndex]?.text}>{audioBusy ? "در حال تولید صوت محلی…" : "تولید فایل صوتی WAV"}</button>
+            <button type="button" onClick={synthesizeAudioChunk} disabled={audioBusy || audioVoiceStatus !== "ready" || !result.chunks?.[audioChunkIndex]?.text}>{audioBusy ? "در حال تولید صوت محلی…" : "تولید و پخش صوت"}</button>
+            <button type="button" className={styles.secondaryButton} onClick={saveAudioRevision} disabled={audioBusy || audioVoiceStatus !== "ready" || !result.chunks?.[audioChunkIndex]?.text}>{audioBusy ? "در حال ذخیره…" : "ساخت و ذخیره در کتابخانه صوتی"}</button>
             {audioVoiceStatus === "loading" && <small>در حال شناسایی صداهای نصب‌شده…</small>}
             {audioVoiceStatus === "unavailable" && <small>برای فعال‌سازی، بستهٔ اختیاری requirements-audio.txt را نصب کن.</small>}
             {audioVoiceStatus === "empty" && <small>هیچ صدای سازگار نصب‌شده‌ای پیدا نشد؛ یک صدای گفتار را در تنظیمات سیستم‌عامل نصب کن.</small>}
             {audioError && <p className={styles.error} role="alert">{audioError}</p>}
             {audioUrl && <div className={styles.audioPlayer}><audio controls src={audioUrl}>مرورگر شما پخش صوت را پشتیبانی نمی‌کند.</audio><a href={audioUrl} download={"ai-student-audio-part-" + (audioChunkIndex + 1) + ".wav"}>دانلود فایل صوتی WAV</a></div>}
+            <div className={styles.savedPanel}><div className={styles.actions}><b>کتابخانه مرورهای صوتی ذخیره‌شده</b><button type="button" className={styles.secondaryButton} onClick={loadAudioRevisions} disabled={audioLibraryBusy}>{audioLibraryBusy ? "در حال بارگذاری…" : "به‌روزرسانی فهرست"}</button></div>{audioRevisions.length ? audioRevisions.map((item: any) => <div className={styles.recentPracticeRow} key={item.revision_id}><div><b>{item.title}</b><small>{item.source_title || "بدون عنوان منبع"} · بخش {item.chunk_index} · {Math.round(item.audio_bytes / 1024)} KB · {new Date(item.created_at).toLocaleString()}</small><a href={API + "/api/v1/workbench/audio-revisions/" + encodeURIComponent(item.revision_id) + "/audio"} download={item.revision_id + ".wav"}>پخش / دریافت WAV</a></div><button type="button" className={styles.deleteButton} onClick={() => deleteAudioRevision(item.revision_id)} disabled={audioLibraryBusy}>حذف</button></div>) : <p className={styles.muted}>{audioLibraryBusy ? "در حال خواندن کتابخانه…" : "هنوز فایل صوتی ذخیره‌شده‌ای وجود ندارد."}</p>}<small>ذخیره‌سازی فقط روی موتور محلی است؛ سقف ۱۰۰ فایل و ۲۵۰ مگابایت. حذف هر فایل مستقل است.</small></div>
           </div>
         </>}
         {mode === "performance" && <>

@@ -5,14 +5,19 @@ answers, language proficiency, psychometric validity, or mastery.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
 import tempfile
 import threading
+import uuid
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pptx import Presentation
 from pydantic import BaseModel, Field, FiniteFloat
@@ -22,6 +27,11 @@ router = APIRouter(prefix="/api/v1/workbench", tags=["learning-workbench"])
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?؟])\s+")
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 _TTS_LOCK = threading.Lock()
+_AUDIO_LIBRARY_LOCK = threading.RLock()
+_AUDIO_LIBRARY_DIR = Path(os.getenv("AI_STUDENT_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))).resolve() / "audio_revisions"
+_AUDIO_REVISION_MAX_ITEMS = 100
+_AUDIO_REVISION_MAX_TOTAL_BYTES = 250 * 1024 * 1024
+_AUDIO_REVISION_MAX_ITEM_BYTES = 25 * 1024 * 1024
 
 
 class SourceTextRequest(BaseModel):
@@ -69,6 +79,12 @@ class AudioSynthesisRequest(BaseModel):
     voice_id: str | None = Field(default=None, max_length=512)
     rate: int = Field(default=170, ge=100, le=250)
     volume: FiniteFloat = Field(default=1.0, ge=0.1, le=1.0)
+
+
+class AudioRevisionRequest(AudioSynthesisRequest):
+    title: str = Field(default="مرور شنیداری", min_length=1, max_length=160)
+    source_title: str = Field(default="", max_length=160)
+    chunk_index: int = Field(default=1, ge=1, le=20)
 
 class PerformanceRequest(BaseModel):
     reviews_due: int = Field(default=0, ge=0, le=100_000)
@@ -298,14 +314,9 @@ def list_local_audio_voices() -> dict[str, Any]:
                 pass
 
 
-@router.post("/audio-wav")
-def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
-    """Synthesize a short WAV clip using only an installed operating-system voice."""
-    from fastapi import HTTPException
-
+def _synthesize_wav_bytes(payload: AudioSynthesisRequest) -> bytes:
     if not payload.text.strip():
         raise HTTPException(status_code=422, detail="Audio text cannot be blank.")
-
     with _TTS_LOCK:
         engine = _create_tts_engine()
         try:
@@ -328,27 +339,171 @@ def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
                 size = output_path.stat().st_size
                 if size < 44:
                     raise HTTPException(status_code=502, detail="The local speech engine returned an empty WAV file.")
-                if size > 25 * 1024 * 1024:
-                    raise HTTPException(status_code=413, detail="The generated audio exceeds the 25 MiB response limit.")
+                if size > _AUDIO_REVISION_MAX_ITEM_BYTES:
+                    raise HTTPException(status_code=413, detail="The generated audio exceeds the 25 MiB limit.")
                 audio = output_path.read_bytes()
                 if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
                     raise HTTPException(status_code=502, detail="The local speech engine returned an invalid WAV file.")
+                return audio
         finally:
             try:
                 engine.stop()
             except Exception:
                 pass
 
-    return StreamingResponse(
-        BytesIO(audio),
-        media_type="audio/wav",
-        headers={
-            "Content-Disposition": 'attachment; filename="ai-student-audio.wav"',
-            "Cache-Control": "no-store, max-age=0",
-            "Pragma": "no-cache",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+
+def _audio_revision_paths(revision_id: str) -> tuple[Path, Path]:
+    """Resolve an opaque ID only against existing, direct-child library entries.
+
+    The request value is never used to construct a filesystem path. Matching
+    directory entries are returned after their names have been compared to the
+    strict UUID filename grammar.
+    """
+    if len(revision_id) != 32 or any(char not in "0123456789abcdef" for char in revision_id.lower()):
+        raise HTTPException(status_code=400, detail="Invalid audio revision ID.")
+    root = _AUDIO_LIBRARY_DIR.resolve()
+    audio_path: Path | None = None
+    metadata_path: Path | None = None
+    try:
+        for entry in root.iterdir():
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            if entry.name == f"{revision_id}.wav":
+                audio_path = entry
+            elif entry.name == f"{revision_id}.json":
+                metadata_path = entry
+    except FileNotFoundError:
+        pass
+    if audio_path is None or metadata_path is None:
+        raise HTTPException(status_code=404, detail="Audio revision was not found.")
+    if audio_path.parent.resolve() != root or metadata_path.parent.resolve() != root:
+        raise HTTPException(status_code=400, detail="Invalid audio revision path.")
+    return audio_path, metadata_path
+
+
+def _read_audio_revision(revision_id: str) -> tuple[dict[str, Any], Path]:
+    audio_path, metadata_path = _audio_revision_paths(revision_id)
+    try:
+        if audio_path.is_symlink() or metadata_path.is_symlink() or not audio_path.is_file() or not metadata_path.is_file():
+            raise HTTPException(status_code=404, detail="Audio revision was not found.")
+        if metadata_path.stat().st_size > 16_384 or audio_path.stat().st_size > _AUDIO_REVISION_MAX_ITEM_BYTES:
+            raise HTTPException(status_code=500, detail="Stored audio revision exceeds safety limits.")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict) or metadata.get("revision_id") != revision_id:
+            raise ValueError("invalid metadata")
+        return metadata, audio_path
+    except HTTPException:
+        raise
+    except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored audio revision metadata is invalid.") from exc
+
+
+@router.post("/audio-wav")
+def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
+    """Synthesize a short WAV clip using only an installed operating-system voice."""
+    audio = _synthesize_wav_bytes(payload)
+    return StreamingResponse(BytesIO(audio), media_type="audio/wav", headers={
+        "Content-Disposition": 'attachment; filename="ai-student-audio.wav"',
+        "Cache-Control": "no-store, max-age=0", "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.post("/audio-revisions", status_code=201)
+def save_audio_revision(payload: AudioRevisionRequest) -> dict[str, Any]:
+    """Synthesize and retain one bounded WAV revision in the local data directory."""
+    with _AUDIO_LIBRARY_LOCK:
+        _AUDIO_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+        existing_count = sum(1 for path in _AUDIO_LIBRARY_DIR.glob("*.json") if path.is_file() and not path.is_symlink())
+        current_bytes = sum(path.stat().st_size for path in _AUDIO_LIBRARY_DIR.glob("*.wav") if path.is_file() and not path.is_symlink())
+        if existing_count >= _AUDIO_REVISION_MAX_ITEMS:
+            raise HTTPException(status_code=413, detail="Audio revision library is full (100 items); delete older revisions first.")
+        if current_bytes >= _AUDIO_REVISION_MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="Audio revision library reached its 250 MiB storage limit.")
+    audio = _synthesize_wav_bytes(payload)
+    revision_id = uuid.uuid4().hex
+    metadata = {
+        "revision_id": revision_id, "title": payload.title.strip(),
+        "source_title": payload.source_title.strip() or None, "chunk_index": payload.chunk_index,
+        "voice_id": payload.voice_id, "rate": payload.rate, "volume": payload.volume,
+        "text_characters": len(payload.text), "audio_bytes": len(audio),
+        "sha256": hashlib.sha256(audio).hexdigest(),
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "cloud_processing": False,
+    }
+    with _AUDIO_LIBRARY_LOCK:
+        _AUDIO_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+        existing = list(_AUDIO_LIBRARY_DIR.glob("*.json"))
+        total_bytes = sum(p.stat().st_size for p in _AUDIO_LIBRARY_DIR.glob("*.wav") if p.is_file() and not p.is_symlink())
+        if len(existing) >= _AUDIO_REVISION_MAX_ITEMS:
+            raise HTTPException(status_code=413, detail="Audio revision library is full (100 items); delete older revisions first.")
+        if total_bytes + len(audio) > _AUDIO_REVISION_MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="Audio revision library reached its 250 MiB storage limit.")
+        # The ID is generated by uuid4 in this function, never supplied by a request.
+        # Resolve new targets directly beneath the configured library root; the
+        # existing-file resolver is intentionally reserved for read/delete paths.
+        audio_path = _AUDIO_LIBRARY_DIR / f"{revision_id}.wav"
+        metadata_path = _AUDIO_LIBRARY_DIR / f"{revision_id}.json"
+        audio_tmp, metadata_tmp = _AUDIO_LIBRARY_DIR / f".{revision_id}.wav.tmp", _AUDIO_LIBRARY_DIR / f".{revision_id}.json.tmp"
+        try:
+            with audio_tmp.open("xb") as handle:
+                handle.write(audio); handle.flush(); os.fsync(handle.fileno())
+            with metadata_tmp.open("x", encoding="utf-8") as handle:
+                json.dump(metadata, handle, ensure_ascii=False); handle.flush(); os.fsync(handle.fileno())
+            os.replace(audio_tmp, audio_path)
+            os.replace(metadata_tmp, metadata_path)
+        except OSError as exc:
+            for path in (audio_tmp, metadata_tmp, audio_path):
+                try: path.unlink(missing_ok=True)
+                except OSError: pass
+            raise HTTPException(status_code=500, detail="Could not safely save the local audio revision.") from exc
+    return metadata
+
+
+@router.get("/audio-revisions")
+def list_audio_revisions(limit: int = Query(50, ge=1, le=100)) -> dict[str, Any]:
+    """List bounded local audio revision metadata without reading audio into memory."""
+    items = []
+    with _AUDIO_LIBRARY_LOCK:
+        if _AUDIO_LIBRARY_DIR.is_dir() and not _AUDIO_LIBRARY_DIR.is_symlink():
+            for path in _AUDIO_LIBRARY_DIR.glob("*.json"):
+                try:
+                    metadata, audio_path = _read_audio_revision(path.stem)
+                    if audio_path.stat().st_size == metadata.get("audio_bytes"):
+                        items.append(metadata)
+                except HTTPException:
+                    continue
+    items.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
+    return {"revisions": items[:limit], "count": len(items), "storage_limit_bytes": _AUDIO_REVISION_MAX_TOTAL_BYTES, "item_limit": _AUDIO_REVISION_MAX_ITEMS, "cloud_processing": False}
+
+
+@router.get("/audio-revisions/{revision_id}/audio")
+def download_audio_revision(revision_id: str) -> StreamingResponse:
+    """Stream a saved WAV after validating its checksum and container signature."""
+    metadata, audio_path = _read_audio_revision(revision_id)
+    audio = audio_path.read_bytes()
+    if len(audio) != metadata.get("audio_bytes") or hashlib.sha256(audio).hexdigest() != metadata.get("sha256"):
+        raise HTTPException(status_code=500, detail="Stored audio revision failed its integrity check.")
+    if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+        raise HTTPException(status_code=500, detail="Stored audio revision is not a valid WAV file.")
+    return StreamingResponse(BytesIO(audio), media_type="audio/wav", headers={
+        "Content-Disposition": f'attachment; filename="{revision_id}.wav"',
+        "Cache-Control": "no-store, max-age=0", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.delete("/audio-revisions/{revision_id}")
+def delete_audio_revision(revision_id: str) -> dict[str, Any]:
+    """Delete one local audio revision and its metadata."""
+    audio_path, metadata_path = _audio_revision_paths(revision_id)
+    with _AUDIO_LIBRARY_LOCK:
+        metadata, _ = _read_audio_revision(revision_id)
+        try:
+            audio_path.unlink(); metadata_path.unlink()
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="Could not completely delete the local audio revision.") from exc
+    return {"deleted": True, "revision_id": revision_id, "title": metadata.get("title"), "cloud_processing": False}
+
 
 @router.post("/audio-script")
 def create_audio_script(payload: AudioScriptRequest) -> dict[str, Any]:
