@@ -2776,9 +2776,10 @@ def test_ocr_endpoint_rejects_non_object_saved_json(client):
     assert response.status_code == 500
 
 
-def test_bounded_json_reader_rejects_file_that_grows_after_stat(tmp_path, monkeypatch):
+def test_bounded_json_reader_rejects_file_that_grows_after_stat(tmp_path):
+    from fastapi import HTTPException
+
     path = tmp_path / "artifact.json"
     path.write_text(json.dumps({"ok": True}), encoding="utf-8")
-    monkeypatch.setattr(main, "MAX_STORED_VIDEO_ARTIFACT_BYTES", 1, raising=False)
     with pytest.raises(HTTPException):
         main._read_bounded_json_file(path, max_bytes=1)
