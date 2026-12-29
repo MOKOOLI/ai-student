@@ -1010,7 +1010,7 @@ def run_keyframe_ocr(
     interval_seconds = 30
     if manifest_path.is_file():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = _read_bounded_json_file(manifest_path, error_detail="Stored keyframe manifest is invalid.")
             interval_seconds = int(manifest.get("interval_seconds", 30))
         except (OSError, ValueError, json.JSONDecodeError):
             interval_seconds = 30
@@ -1098,7 +1098,7 @@ def get_video_transcript(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Transcript was not found for this job.")
 
     try:
-        return json.loads(transcript_path.read_text(encoding="utf-8"))
+        return _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored transcript could not be read.") from exc
 
@@ -1112,7 +1112,7 @@ def get_video_ocr(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="OCR results were not found for this job.")
 
     try:
-        return json.loads(ocr_path.read_text(encoding="utf-8"))
+        return _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored OCR results could not be read.") from exc
 
@@ -3919,6 +3919,29 @@ def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 
         except OSError:
             pass
         raise HTTPException(status_code=500, detail=error_detail) from exc
+
+
+def _read_bounded_json_file(
+    path: Path,
+    *,
+    max_bytes: int = 5 * 1024 * 1024,
+    error_detail: str = "Stored local artifact is invalid.",
+) -> dict[str, Any]:
+    """Read a bounded JSON object without trusting files in the local data directory."""
+    try:
+        if path.stat().st_size > max_bytes:
+            raise HTTPException(status_code=500, detail=f"{error_detail} File exceeds the safety limit.")
+        raw = path.read_bytes()
+        if len(raw) > max_bytes:
+            raise HTTPException(status_code=500, detail=f"{error_detail} File exceeds the safety limit.")
+        value = json.loads(raw.decode("utf-8"))
+    except HTTPException:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail=error_detail) from exc
+    if not isinstance(value, dict):
+        raise HTTPException(status_code=500, detail=error_detail)
+    return value
 
 
 def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
