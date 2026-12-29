@@ -69,6 +69,13 @@ Next.js App Router frontend:
 - Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz/exam errors by extracted concept; reports activity signals without claiming mastery
 - `/workbench` connects source-grounded practice, resumable sessions, editable PowerPoint export, optional offline WAV synthesis, live learning analytics and capacity-aware review planning
 
+## Local data backup export
+
+- `GET /api/v1/data/backup` — download a ZIP export of regular files stored below the configured local data directory.
+- The archive contains a `manifest.json` with format version, UTC creation time, relative paths, byte sizes and SHA-256 checksums. User files are namespaced under `data/` to keep the manifest unambiguous.
+- The export skips symbolic links, hidden files, lock/temp files and cache/temp directories. It is bounded to 5,000 files and 2 GiB of source data; exceeding either limit returns HTTP 413 before streaming begins.
+- The archive is generated in a temporary directory outside the data store and is not retained by the engine. The endpoint is an export only: automated restore/import is not yet implemented. Store downloaded backups somewhere secure because they may contain recordings, transcripts and personal learning data.
+
 ## Library-wide AI Examiner API
 
 - `POST /api/v1/library/exam` — generates an answer-key-hidden multiple-choice exam across at least two recent local lecture folders; each question must cite server-validated lecture evidence IDs. `max_lectures` is bounded to 2–100.

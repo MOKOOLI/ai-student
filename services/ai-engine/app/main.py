@@ -11,6 +11,8 @@ from functools import lru_cache
 import shutil
 import subprocess
 import threading
+import tempfile
+import zipfile
 import uuid
 import urllib.error
 import urllib.parse
@@ -21,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.document_ingestion import DOCUMENTS_DIR, _read_stored_document, router as document_router
 from app.learning_workbench import router as learning_workbench_router
@@ -654,6 +656,103 @@ def health() -> dict[str, Any]:
         "local_data_directory": str(DATA_ROOT),
         "cloud_processing": "disabled",
     }
+
+
+MAX_BACKUP_FILES = 5_000
+MAX_BACKUP_BYTES = 2 * 1024 * 1024 * 1024
+_BACKUP_EXCLUDED_DIRS = {"__pycache__", ".cache", "cache", "tmp", "temp"}
+
+
+def _backup_file_inventory() -> list[tuple[Path, str, int]]:
+    """Return safe, bounded regular files below the local data root."""
+    root = DATA_ROOT.resolve()
+    if not root.exists():
+        return []
+    inventory: list[tuple[Path, str, int]] = []
+    total_bytes = 0
+    for candidate in sorted(root.rglob("*")):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        relative = candidate.relative_to(root)
+        if any(part in _BACKUP_EXCLUDED_DIRS or part.startswith(".") for part in relative.parts):
+            continue
+        if candidate.name.endswith((".tmp", ".lock")):
+            continue
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(root):
+            continue
+        size = candidate.stat().st_size
+        if len(inventory) >= MAX_BACKUP_FILES:
+            raise HTTPException(status_code=413, detail="Local backup contains too many files; reduce the data set and retry.")
+        if total_bytes + size > MAX_BACKUP_BYTES:
+            raise HTTPException(status_code=413, detail="Local backup exceeds the 2 GiB safety limit.")
+        inventory.append((candidate, "data/" + relative.as_posix(), size))
+        total_bytes += size
+    return inventory
+
+
+def _backup_archive_stream(inventory: list[tuple[Path, str, int]]):
+    """Build a temporary ZIP and stream it without retaining a backup in app data."""
+    with tempfile.TemporaryDirectory(prefix="ai-student-backup-") as temporary_dir:
+        archive_path = Path(temporary_dir) / "ai-student-backup.zip"
+        manifest_files: list[dict[str, Any]] = []
+        with zipfile.ZipFile(archive_path, mode="w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+            for source, archive_name, expected_size in inventory:
+                resolved_source = source.resolve()
+                if source.is_symlink() or not resolved_source.is_relative_to(DATA_ROOT.resolve()):
+                    raise RuntimeError("A local data path changed while the backup was being created.")
+                digest = hashlib.sha256()
+                written = 0
+                with resolved_source.open("rb") as input_file, archive.open(archive_name, "w") as output_file:
+                    while True:
+                        chunk = input_file.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > expected_size or written > MAX_BACKUP_BYTES:
+                            raise RuntimeError("A local data file changed while the backup was being created.")
+                        digest.update(chunk)
+                        output_file.write(chunk)
+                if written != expected_size:
+                    raise RuntimeError("A local data file changed while the backup was being created.")
+                manifest_files.append({
+                    "path": archive_name,
+                    "size_bytes": written,
+                    "sha256": digest.hexdigest(),
+                })
+            manifest = {
+                "format": "ai-student-local-backup",
+                "format_version": 1,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "file_count": len(manifest_files),
+                "total_size_bytes": sum(item["size_bytes"] for item in manifest_files),
+                "files": manifest_files,
+                "restore_note": "This archive is an export only. Review its contents before any manual restore.",
+            }
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        with archive_path.open("rb") as completed:
+            while True:
+                chunk = completed.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+
+@app.get("/api/v1/data/backup")
+def download_local_data_backup() -> StreamingResponse:
+    """Export local learning data as a bounded, checksummed ZIP archive."""
+    inventory = _backup_file_inventory()
+    headers = {
+        "Content-Disposition": 'attachment; filename="ai-student-local-backup.zip"',
+        "Cache-Control": "no-store, max-age=0",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return StreamingResponse(
+        _backup_archive_stream(inventory),
+        media_type="application/zip",
+        headers=headers,
+    )
 
 
 @app.post("/api/v1/videos")

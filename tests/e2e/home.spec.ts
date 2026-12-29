@@ -369,3 +369,10 @@ test("workbench loads actual learner analytics and a capacity-aware review plan"
   await expect(page.getByText("برنامهٔ مرور هفت‌روزه")).toBeVisible();
   await expect(page.getByText(/بازبینی امتحان/)).toBeVisible();
 });
+
+test("workbench exposes a direct local backup download", async ({ page }) => {
+  await page.goto("/workbench");
+  const backup = page.getByRole("link", { name: "دریافت نسخه پشتیبان از داده‌های محلی" });
+  await expect(backup).toBeVisible();
+  await expect(backup).toHaveAttribute("href", /\/api\/v1\/data\/backup$/);
+});
