@@ -263,29 +263,16 @@ def test_document_ingestion_atomic_writer_handles_concurrent_replacements(tmp_pa
     assert list(tmp_path.glob("document.json.*.tmp")) == []
 
 
+
 def test_document_ingestion_rejects_high_expansion_ratio(tmp_path, monkeypatch):
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 10)
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_UNCOMPRESSED", 10_000_000)
+    import pytest
+    from fastapi import HTTPException
+
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", "<Types/>")
         archive.writestr("word/document.xml", "A" * 100_000)
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 10)
-    monkeypatch.setattr(document_ingestion, "MAX_STORED_DOCUMENT_BYTES", 1_000_000)
-    raw = output.getvalue()
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_UNCOMPRESSED", 10_000_000)
-    # Lower the ratio guard for a deterministic, small adversarial fixture.
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 10)
-    original_validate = document_ingestion._validate_zip
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_UNCOMPRESSED", 10_000_000)
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 10)
-    monkeypatch.setattr(document_ingestion, "MAX_STORED_DOCUMENT_BYTES", 1_000_000)
-    # The helper reads the module-level ratio threshold; use a very small ratio limit.
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 10)
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_UNCOMPRESSED", 10_000_000)
-    # Rebuild with the actual guard value overridden for this test.
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 10)
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_UNCOMPRESSED", 10_000_000)
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_EXPANSION_RATIO", 2, raising=False)
-    with __import__("pytest").raises(Exception):
-        original_validate(raw)
+    monkeypatch.setattr(document_ingestion, "MAX_ZIP_EXPANSION_RATIO", 2)
+    with pytest.raises(HTTPException) as exc:
+        document_ingestion._validate_zip(output.getvalue())
+    assert exc.value.status_code == 413
