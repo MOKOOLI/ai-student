@@ -21,6 +21,7 @@ MAX_DOCUMENT_BYTES = int(os.getenv("AI_STUDENT_MAX_DOCUMENT_MB", "30")) * 1024 *
 MAX_DOCUMENT_TEXT = 2_000_000
 MAX_ZIP_UNCOMPRESSED = 100 * 1024 * 1024
 MAX_ZIP_ENTRIES = 5_000
+MAX_ZIP_EXPANSION_RATIO = 1_000
 MAX_STORED_DOCUMENT_BYTES = 8 * 1024 * 1024
 MAX_INDEXED_DOCUMENTS = 500
 _DOCUMENT_WRITE_LOCK = threading.RLock()
@@ -103,7 +104,7 @@ def _validate_zip(raw: bytes) -> None:
                 raise ValueError("Encrypted Office documents are not supported.")
             if any(item.file_size > 0 and item.compress_size == 0 for item in entries):
                 raise ValueError("Invalid compressed entry metadata.")
-            if any(item.compress_size and item.file_size / item.compress_size > 1_000 for item in entries):
+            if any(item.compress_size and item.file_size / item.compress_size > MAX_ZIP_EXPANSION_RATIO for item in entries):
                 raise HTTPException(status_code=413, detail="A compressed document entry exceeds the expansion-ratio safety limit.")
             names = set(archive.namelist())
             if "[Content_Types].xml" not in names:
