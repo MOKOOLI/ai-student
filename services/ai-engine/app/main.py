@@ -383,7 +383,7 @@ def search_research_documents(
                     })
                     if len(corpus) >= 10000:
                         break
-            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError, HTTPException):
                 continue
             if len(corpus) >= 10000:
                 break
@@ -432,7 +432,7 @@ def search_research_documents(
                     })
                     if len(corpus) >= 10000:
                         break
-            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError, HTTPException):
                 continue
             if len(corpus) >= 10000:
                 break
