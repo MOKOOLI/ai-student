@@ -201,3 +201,14 @@ Branch `feature/learning-loop-audio-batch` advances the existing modules without
 - Updated README, local readiness and workbench documentation.
 
 This is still a branch under validation, not a merged release. The batch does not close Windows voice-language quality, persistent audio library, or real-device acceptance. Do not count the full Audio Learning or Problem Solver product modules as complete yet.
+
+
+## Bounded local image OCR — 29 December 2026
+
+PR [#78](https://github.com/MOKOOLI/ai-student/pull/78) merged as `b0b2e86270dcaa2d13e497195a9fe6631cf9322f`:
+- Added `POST /api/v1/documents/ocr` for single raster images using optional local Tesseract.
+- Added strict limits for upload bytes, decoded pixel count, OCR duration, output size and result structure; malformed and animated images are rejected.
+- OCR lines retain image provenance, confidence metadata and an explicit uncertain-text marker; no hosted OCR or cloud processing is used.
+- Added an upload/language UI to `/documents`, plus setup and limitation documentation.
+- The updated PR head passed 219 backend tests, browser smoke, web type/build, npm and Python dependency audits, and CodeQL. OCR engine execution is mocked in CI; real Tesseract/language-pack availability remains an owner-device check.
+- The change extends the scanned-document workflow but does not yet rasterize scanned PDF pages automatically. The evidence ledger remains 66/100; no separate task is marked complete solely for this incremental OCR path.

@@ -160,3 +160,10 @@ PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) merged to main as `45317
 - The Persian RTL workbench exposes upload, restore, success and conflict states. No cloud service, external API, paid dependency or storage is introduced.
 
 The PR head passed 213 backend tests, 12 browser tests, TypeScript/production build, npm and Python dependency audits, and both CodeQL analyses. Post-merge checks are running on the merge commit. A one-click full-data deletion control, production deployment and Windows owner-device validation remain open. The Vercel deployment check remains rate-limited; the new code is not confirmed live.
+
+
+## Implementation update — bounded local image OCR — 29 December 2026
+
+PR [#78](https://github.com/MOKOOLI/ai-student/pull/78) merged to main as `b0b2e86270dcaa2d13e497195a9fe6631cf9322f`. The document library now accepts single raster images for optional local Tesseract OCR, stores extracted lines as uncertain evidence with image provenance and confidence metadata, and exposes the workflow in the document UI. The implementation bounds image size/dimensions, OCR runtime and output, validates decoded content and language identifiers, and gives explicit missing-engine and timeout errors. No remote OCR, paid dependency or cloud inference is introduced.
+
+The updated PR head passed 219 backend tests, browser smoke, web TypeScript/production build, npm and Python dependency audits, and CodeQL. CI mocks Tesseract execution; actual Windows Tesseract binary, Persian/English language packs, and OCR quality on representative user images remain unverified. Automatic scanned-PDF rasterization and OCR remain open. Production deployment and owner-device smoke validation remain unconfirmed.
