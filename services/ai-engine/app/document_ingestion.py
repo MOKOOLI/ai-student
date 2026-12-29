@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import threading
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -19,6 +20,10 @@ DOCUMENTS_DIR = Path(os.getenv("AI_STUDENT_DATA_DIR", "data")).resolve() / "docu
 MAX_DOCUMENT_BYTES = int(os.getenv("AI_STUDENT_MAX_DOCUMENT_MB", "30")) * 1024 * 1024
 MAX_DOCUMENT_TEXT = 2_000_000
 MAX_ZIP_UNCOMPRESSED = 100 * 1024 * 1024
+MAX_ZIP_ENTRIES = 5_000
+MAX_STORED_DOCUMENT_BYTES = 8 * 1024 * 1024
+MAX_INDEXED_DOCUMENTS = 500
+_DOCUMENT_WRITE_LOCK = threading.RLock()
 
 
 def _extract_docx(raw: bytes) -> list[dict[str, Any]]:
@@ -89,15 +94,68 @@ def _extract_pptx(raw: bytes) -> list[dict[str, Any]]:
 def _validate_zip(raw: bytes) -> None:
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > MAX_ZIP_UNCOMPRESSED:
+            entries = archive.infolist()
+            if len(entries) > MAX_ZIP_ENTRIES:
+                raise HTTPException(status_code=413, detail="The document contains too many internal entries.")
+            if sum(item.file_size for item in entries) > MAX_ZIP_UNCOMPRESSED:
                 raise HTTPException(status_code=413, detail="Expanded document content exceeds the safety limit.")
+            if any(item.flag_bits & 0x1 for item in entries):
+                raise ValueError("Encrypted Office documents are not supported.")
+            if any(item.file_size > 0 and item.compress_size == 0 for item in entries):
+                raise ValueError("Invalid compressed entry metadata.")
+            if any(item.compress_size and item.file_size / item.compress_size > 1_000 for item in entries):
+                raise HTTPException(status_code=413, detail="A compressed document entry exceeds the expansion-ratio safety limit.")
             names = set(archive.namelist())
-            if not ({"[Content_Types].xml"} <= names):
+            if "[Content_Types].xml" not in names:
                 raise ValueError("Missing Office Open XML content types.")
     except HTTPException:
         raise
     except (OSError, zipfile.BadZipFile, ValueError) as exc:
         raise HTTPException(status_code=422, detail="The uploaded file is not a valid Office Open XML document.") from exc
+
+
+def _write_document_atomically(path: Path, value: dict[str, Any]) -> None:
+    """Persist bounded document JSON without exposing partially-written files."""
+    serialized = json.dumps(value, ensure_ascii=False, indent=2)
+    if len(serialized.encode("utf-8")) > MAX_STORED_DOCUMENT_BYTES:
+        raise HTTPException(status_code=413, detail="The extracted document exceeds the storage safety limit.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with _DOCUMENT_WRITE_LOCK:
+            temporary.write_text(serialized, encoding="utf-8")
+            os.replace(temporary, path)
+    except OSError as exc:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail="The document could not be safely stored locally.") from exc
+
+
+def _read_stored_document(path: Path) -> dict[str, Any]:
+    try:
+        if path.stat().st_size > MAX_STORED_DOCUMENT_BYTES:
+            raise HTTPException(status_code=500, detail="Stored document exceeds the safety limit.")
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except HTTPException:
+        raise
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored document is invalid.") from exc
+    if not isinstance(stored, dict) or not isinstance(stored.get("metadata"), dict) or not isinstance(stored.get("blocks"), list):
+        raise HTTPException(status_code=500, detail="Stored document has an invalid structure.")
+    if len(stored["blocks"]) > 50_000 or any(not isinstance(block, dict) or not isinstance(block.get("text", ""), str) for block in stored["blocks"]):
+        raise HTTPException(status_code=500, detail="Stored document blocks are invalid.")
+    return stored
+
+
+def _iter_document_paths() -> list[Path]:
+    if not DOCUMENTS_DIR.is_dir():
+        return []
+    paths = sorted(DOCUMENTS_DIR.glob("*.json"), key=lambda item: item.name)
+    if len(paths) > MAX_INDEXED_DOCUMENTS:
+        paths = paths[:MAX_INDEXED_DOCUMENTS]
+    return paths
 
 
 @router.post("")
@@ -150,26 +208,18 @@ async def ingest_document(file: UploadFile = File(...)) -> dict[str, Any]:
             "PPTX extraction preserves slide and shape indices; speaker notes and embedded objects are not included.",
         ],
     }
-    DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
-    (DOCUMENTS_DIR / f"{document_id}.json").write_text(
-        json.dumps({"metadata": metadata, "blocks": bounded_blocks}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _write_document_atomically(DOCUMENTS_DIR / f"{document_id}.json", {"metadata": metadata, "blocks": bounded_blocks})
     return {"status": "indexed", **metadata}
 
 
 @router.get("")
 def list_documents() -> dict[str, Any]:
-    if not DOCUMENTS_DIR.is_dir():
-        return {"documents": [], "count": 0, "cloud_processing": False}
     documents = []
-    for path in DOCUMENTS_DIR.glob("*.json"):
+    for path in _iter_document_paths():
         try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
-            metadata = stored.get("metadata")
-            if isinstance(metadata, dict):
-                documents.append(metadata)
-        except (OSError, json.JSONDecodeError):
+            metadata = _read_stored_document(path).get("metadata")
+            documents.append(metadata)
+        except HTTPException:
             continue
     documents.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
     return {"documents": documents, "count": len(documents), "cloud_processing": False}
@@ -191,30 +241,30 @@ def search_documents(
         raise HTTPException(status_code=422, detail="Search query must contain at least one searchable word.")
 
     corpus: list[dict[str, Any]] = []
-    if DOCUMENTS_DIR.is_dir():
-        for path in DOCUMENTS_DIR.glob("*.json"):
-            try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
-                metadata = stored.get("metadata", {})
-                blocks = stored.get("blocks", [])
-                if not isinstance(metadata, dict) or not isinstance(blocks, list):
+    indexed_characters = 0
+    for path in _iter_document_paths():
+        try:
+            stored = _read_stored_document(path)
+            metadata, blocks = stored["metadata"], stored["blocks"]
+            for block in blocks:
+                text = block.get("text", "").strip()
+                if not text:
                     continue
-                for block in blocks:
-                    if not isinstance(block, dict):
-                        continue
-                    text = str(block.get("text", "")).strip()
-                    tokens = _search_tokens(text)
-                    if not tokens:
-                        continue
-                    corpus.append({
-                        "metadata": metadata,
-                        "block": block,
-                        "text": text,
-                        "tokens": tokens,
-                        "term_frequencies": {term: tokens.count(term) for term in set(tokens)},
-                    })
-            except (OSError, json.JSONDecodeError, AttributeError, TypeError):
-                continue
+                if indexed_characters + len(text) > 20_000_000:
+                    break
+                indexed_characters += len(text)
+                tokens = _search_tokens(text)
+                if not tokens:
+                    continue
+                corpus.append({
+                    "metadata": metadata,
+                    "block": block,
+                    "text": text,
+                    "tokens": tokens,
+                    "term_frequencies": {term: tokens.count(term) for term in set(tokens)},
+                })
+        except HTTPException:
+            continue
 
     if not corpus:
         return {
@@ -293,8 +343,5 @@ def read_document(document_id: str) -> dict[str, Any]:
     path = DOCUMENTS_DIR / f"{document_id}.json"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Document was not found.")
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=500, detail="Stored document is invalid.") from exc
+    stored = _read_stored_document(path)
     return {**stored, "cloud_processing": False}
