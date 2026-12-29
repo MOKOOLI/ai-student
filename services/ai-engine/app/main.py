@@ -23,7 +23,7 @@ from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
-from app.document_ingestion import DOCUMENTS_DIR, router as document_router
+from app.document_ingestion import DOCUMENTS_DIR, _iter_document_paths, _read_stored_document, router as document_router
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.getenv("AI_STUDENT_DATA_DIR", str(APP_ROOT / "data"))).resolve()
@@ -32,6 +32,9 @@ JOB_DIR = DATA_ROOT / "jobs"
 RESEARCH_DIR = DATA_ROOT / "research"
 MAX_RESEARCH_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
 MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
+MAX_STORED_RESEARCH_BYTES = 8 * 1024 * 1024
+MAX_RESEARCH_INDEX_DOCUMENTS = 200
+MAX_RESEARCH_INDEX_CHARACTERS = 20_000_000
 MAX_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
 SEMANTIC_MODEL_NAME = os.getenv("AI_STUDENT_SEMANTIC_MODEL", "intfloat/multilingual-e5-small")
 SEMANTIC_SEARCH_ENABLED = os.getenv("AI_STUDENT_SEMANTIC_SEARCH", "false").strip().lower() in {"1", "true", "yes", "on"}
@@ -120,11 +123,27 @@ def _load_research_document(document_id: str) -> dict[str, Any]:
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Research document was not found.")
     try:
+        if path.stat().st_size > MAX_STORED_RESEARCH_BYTES:
+            raise HTTPException(status_code=500, detail="Stored research document exceeds the safety limit.")
         stored = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except HTTPException:
+        raise
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored research document is invalid.") from exc
-    if not isinstance(stored, dict):
-        raise HTTPException(status_code=500, detail="Stored research document is invalid.")
+    if not isinstance(stored, dict) or not isinstance(stored.get("metadata"), dict):
+        raise HTTPException(status_code=500, detail="Stored research document has invalid metadata.")
+    pages, sections = stored.get("pages"), stored.get("sections", [])
+    if not isinstance(pages, list) or len(pages) > MAX_RESEARCH_PAGES or not isinstance(sections, list) or len(sections) > 2_000:
+        raise HTTPException(status_code=500, detail="Stored research document has invalid page or section data.")
+    total_characters = 0
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("text", ""), str):
+            raise HTTPException(status_code=500, detail="Stored research page data is invalid.")
+        total_characters += len(page.get("text", ""))
+        if total_characters > 2_000_000:
+            raise HTTPException(status_code=500, detail="Stored research text exceeds the safety limit.")
+    if any(not isinstance(section, dict) or not isinstance(section.get("text", ""), str) for section in sections):
+        raise HTTPException(status_code=500, detail="Stored research sections are invalid.")
     return stored
 
 
@@ -255,13 +274,11 @@ async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, An
 def list_research_documents() -> dict[str, Any]:
     documents = []
     if RESEARCH_DIR.is_dir():
-        for path in RESEARCH_DIR.glob("*/document.json"):
+        paths = sorted(RESEARCH_DIR.glob("*/document.json"), key=lambda item: item.parent.name)[:MAX_RESEARCH_INDEX_DOCUMENTS]
+        for path in paths:
             try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
-                metadata = stored.get("metadata")
-                if isinstance(metadata, dict):
-                    documents.append(metadata)
-            except (OSError, json.JSONDecodeError, AttributeError):
+                documents.append(_load_research_document(path.parent.name)["metadata"])
+            except HTTPException:
                 continue
     documents.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
     return {"documents": documents, "count": len(documents), "cloud_processing": False}
@@ -326,22 +343,19 @@ def search_research_documents(
         raise HTTPException(status_code=422, detail="Search query must contain at least one searchable word.")
 
     corpus: list[dict[str, Any]] = []
+    indexed_characters = 0
     if RESEARCH_DIR.is_dir():
-        for path in RESEARCH_DIR.glob("*/document.json"):
+        paths = sorted(RESEARCH_DIR.glob("*/document.json"), key=lambda item: item.parent.name)[:MAX_RESEARCH_INDEX_DOCUMENTS]
+        for path in paths:
             try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(stored, dict):
-                    continue
-                metadata = stored.get("metadata", {})
-                if not isinstance(metadata, dict):
-                    metadata = {}
+                stored = _load_research_document(path.parent.name)
+                metadata = stored["metadata"]
                 sections = stored.get("sections", [])
-                if not isinstance(sections, list):
-                    sections = []
-                for page in stored.get("pages", []):
-                    if not isinstance(page, dict):
-                        continue
-                    content = str(page.get("text", "")).strip()
+                for page in stored["pages"]:
+                    content = page.get("text", "").strip()
+                    if indexed_characters + len(content) > MAX_RESEARCH_INDEX_CHARACTERS:
+                        break
+                    indexed_characters += len(content)
                     tokens = re.findall(r"[^\W_]+", content.casefold(), flags=re.UNICODE)
                     if not tokens:
                         continue
@@ -375,19 +389,15 @@ def search_research_documents(
                 break
 
     if len(corpus) < 10000 and DOCUMENTS_DIR.is_dir():
-        for path in DOCUMENTS_DIR.glob("*.json"):
+        for path in _iter_document_paths():
             try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(stored, dict):
-                    continue
-                metadata = stored.get("metadata", {})
-                blocks = stored.get("blocks", [])
-                if not isinstance(metadata, dict) or not isinstance(blocks, list):
-                    continue
+                stored = _read_stored_document(path)
+                metadata, blocks = stored["metadata"], stored["blocks"]
                 for block in blocks:
-                    if not isinstance(block, dict):
-                        continue
-                    content = str(block.get("text", "")).strip()
+                    content = block.get("text", "").strip()
+                    if indexed_characters + len(content) > MAX_RESEARCH_INDEX_CHARACTERS:
+                        break
+                    indexed_characters += len(content)
                     tokens = re.findall(r"[^\W_]+", content.casefold(), flags=re.UNICODE)
                     if not tokens:
                         continue
