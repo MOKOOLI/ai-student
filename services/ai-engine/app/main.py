@@ -1302,8 +1302,10 @@ def ask_lecture(
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
+                if len(evidence) >= 2_000:
+                    break
                 content = str(segment.get("text", "")).strip()
                 folded = content.casefold()
                 matched = sorted({token for token in tokens if token in folded})
@@ -1432,9 +1434,9 @@ def export_lecture_notes(job_id: str):
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
             for segment in transcript.get("segments", []):
-                if len(evidence) >= 2_000:
+                if len(entries) >= 2_000:
                     break
                 content = str(segment.get("text", "")).strip()
                 if content:
@@ -1446,8 +1448,10 @@ def export_lecture_notes(job_id: str):
 
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
             for item in ocr_output.get("results", []):
+                if len(entries) >= 2_000:
+                    break
                 content = str(item.get("text", "")).strip()
                 if content:
                     entries.append({
@@ -3968,9 +3972,13 @@ def _read_bounded_json_file(
             if not isinstance(segment, dict) or not isinstance(segment.get("text"), str) or len(segment["text"]) > 20_000:
                 invalid_shape()
             for field in ("start", "end"):
+                if field == "end" and field not in segment:
+                    continue
                 number = segment.get(field)
                 if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number) or number < 0:
                     invalid_shape()
+            if "end" in segment and segment["end"] < segment["start"]:
+                invalid_shape()
     elif artifact_type == "ocr" and "results" in value:
         results = value["results"]
         if not isinstance(results, list) or len(results) > 10_000:
@@ -4362,6 +4370,8 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
         if ocr_path.is_file():
             ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
             for index, item in enumerate(ocr.get("results", []), start=1):
+                if len(evidence) >= 2_000:
+                    break
                 content = str(item.get("text", "")).strip()
                 matched = sorted({t for t in tokens if t in content.casefold()})
                 if matched:
