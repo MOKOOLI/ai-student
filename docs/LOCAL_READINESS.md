@@ -38,3 +38,8 @@ With the local engine running, download a backup from `http://127.0.0.1:8000/api
 ## Optional offline text-to-speech
 
 For the workbench WAV feature, install `services/ai-engine/requirements-audio.txt` in the AI-engine virtual environment and confirm that Windows has a speech voice installed. The local API exposes `/api/v1/workbench/audio-voices` to list voices without a remote request. This is optional: missing pyttsx3 or an unavailable Windows speech driver must not prevent the rest of AI Student from starting. Voice language quality depends on the installed OS voice; a Persian voice must be installed separately if Persian narration is required.
+
+
+## Optional local image OCR
+
+The document engine exposes `POST /api/v1/documents/ocr?language=eng` for single raster images decoded by Pillow. Install `services/ai-engine/requirements-ocr.txt` and the Tesseract executable separately; OCR is optional and does not affect startup. Uploads are capped at 15 MiB, images at 20 megapixels, and each Tesseract operation at 30 seconds. The selected language must have a matching local Tesseract language pack installed (for example, `eng` or `fas`). Extracted text is stored as uncertain OCR evidence with line provenance and confidence metadata; always verify it against the original image. This endpoint does not yet rasterize scanned PDF pages automatically.
