@@ -3624,12 +3624,7 @@ def review_flashcard(job_id: str, payload: FlashcardReviewRequest) -> dict[str, 
     if payload.card_id not in known_ids:
         raise HTTPException(status_code=404, detail="Flashcard was not found in this lecture.")
     review_path = JOB_DIR / job_id / "flashcard_reviews.json"
-    try:
-        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
-        if not isinstance(reviews, dict):
-            raise ValueError("Review state must be a JSON object.")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+    reviews = _read_flashcard_review_state(review_path)
 
     previous = reviews.get(payload.card_id, {})
     repetitions = int(previous.get("repetitions", 0)) if isinstance(previous, dict) else 0

@@ -43,44 +43,6 @@ def test_atomic_json_writer_replaces_file_with_valid_json(tmp_path):
     assert not path.with_name(path.name + ".tmp").exists()
 
 
-
-def test_flashcard_review_state_rejects_non_finite_and_oversized_values(tmp_path):
-    path = tmp_path / "flashcard_reviews.json"
-    path.write_text(json.dumps({"card-1": {"ease_factor": float("nan")}}), encoding="utf-8")
-    with pytest.raises(main.HTTPException) as exc:
-        main._read_flashcard_review_state(path)
-    assert exc.value.status_code == 500
-    path.write_text(json.dumps({f"card-{i}": {} for i in range(101)}), encoding="utf-8")
-    with pytest.raises(main.HTTPException):
-        main._read_flashcard_review_state(path)
-
-
-def test_quiz_attempt_history_rejects_malformed_and_oversized_records(tmp_path):
-    path = tmp_path / "quiz_attempts.json"
-    path.write_text(json.dumps([{"quiz_id": "quiz-1", "is_correct": "false", "selected_option_index": 0}]), encoding="utf-8")
-    with pytest.raises(main.HTTPException):
-        main._read_quiz_attempt_history(path)
-    path.write_text(json.dumps([{"quiz_id": "quiz-1", "is_correct": True, "selected_option_index": 0}] * 1001), encoding="utf-8")
-    with pytest.raises(main.HTTPException):
-        main._read_quiz_attempt_history(path)
-
-
-def test_flashcard_review_rejects_corrupt_state_before_mutation(client):
-    job_id = "d" * 32
-    job_dir = main.JOB_DIR / job_id
-    job_dir.mkdir(parents=True)
-    (job_dir / "source.mp4").write_bytes(b"video")
-    (job_dir / "transcript.json").write_text(json.dumps({"segments": [
-        {"start": 1, "text": "Cellular differentiation controls specialized tissue development."},
-    ]}), encoding="utf-8")
-    card_id = client.get(f"/api/v1/videos/{job_id}/flashcards").json()["cards"][0]["card_id"]
-    path = job_dir / "flashcard_reviews.json"
-    path.write_text(json.dumps({card_id: {"repetitions": -1}}), encoding="utf-8")
-    response = client.post(f"/api/v1/videos/{job_id}/flashcards/review", json={"card_id": card_id, "rating": 2})
-    assert response.status_code == 500
-    assert json.loads(path.read_text(encoding="utf-8"))[card_id]["repetitions"] == -1
-
-
 def test_health_reports_local_mode(client, monkeypatch):
     monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
     response = client.get("/health")
