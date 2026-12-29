@@ -31,6 +31,10 @@ The script is read-only. It checks Python and required imports, Node/npm, FFmpeg
 A passing result means prerequisites are present, not that video/document ingestion, Whisper quality, GPU acceleration, model correctness, accessibility, or production deployment has been validated. Complete the documented end-to-end smoke test before release.
 
 
+## Local data backup
+
+With the local engine running, download a backup from `http://127.0.0.1:8000/api/v1/data/backup` or call the endpoint from the local frontend. The ZIP contains a SHA-256 manifest and data files. The export is capped at 5,000 files / 2 GiB and skips symlinks, hidden/temp/lock files and cache directories. This is export-only; do not assume the archive can be restored automatically. Keep the downloaded archive encrypted or in another secure location because it may contain private course materials.
+
 ## Optional offline text-to-speech
 
 For the workbench WAV feature, install `services/ai-engine/requirements-audio.txt` in the AI-engine virtual environment and confirm that Windows has a speech voice installed. The local API exposes `/api/v1/workbench/audio-voices` to list voices without a remote request. This is optional: missing pyttsx3 or an unavailable Windows speech driver must not prevent the rest of AI Student from starting. Voice language quality depends on the installed OS voice; a Persian voice must be installed separately if Persian narration is required.
