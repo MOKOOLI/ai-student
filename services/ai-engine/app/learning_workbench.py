@@ -192,8 +192,8 @@ def export_presentation_pptx(payload: PresentationRequest) -> StreamingResponse:
             paragraph = body.add_paragraph()
             paragraph.text = f"Source excerpt: {excerpt[:1200]}"
             paragraph.level = 0
-        if not body.paragraphs:
-            body.text = "Generated locally by AI Student."
+        if not item["key_points"] and not excerpt:
+            body.text = "Prepared locally by AI Student. Add your own speaker notes and visual material."
     buffer = BytesIO()
     presentation.save(buffer)
     buffer.seek(0)
