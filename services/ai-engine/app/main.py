@@ -779,7 +779,7 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
         manifest_info.file_size > MAX_BACKUP_MANIFEST_BYTES
         or manifest_info.flag_bits & 0x1
         or manifest_info.is_dir()
-        or stat.S_ISLNK(manifest_mode)
+        or stat.S_IFMT(manifest_mode) not in {0, stat.S_IFREG}
         or manifest_info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
     ):
         raise HTTPException(status_code=422, detail="Backup manifest is too large, encrypted, linked or unsupported.")
@@ -836,7 +836,7 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
         if info is None or info.is_dir() or info.file_size != size or info.flag_bits & 0x1:
             raise HTTPException(status_code=422, detail="Backup archive entries do not match the manifest.")
         unix_mode = (info.external_attr >> 16) & 0xFFFF
-        if stat.S_ISLNK(unix_mode) or stat.S_ISDIR(unix_mode):
+        if stat.S_IFMT(unix_mode) not in {0, stat.S_IFREG}:
             raise HTTPException(status_code=422, detail="Backup archive contains a link or non-regular file.")
         if info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
             raise HTTPException(status_code=422, detail="Backup archive uses an unsupported compression method.")
@@ -930,7 +930,7 @@ def _restore_backup_archive(archive_path: Path, staging_root: Path) -> dict[str,
                     raise HTTPException(status_code=409, detail="A destination file appeared during restore; no existing file was overwritten.")
                 os.replace(staged_path, destination)
                 created_files.append(destination)
-        except Exception:
+        except Exception as exc:
             for created_file in reversed(created_files):
                 try:
                     created_file.unlink(missing_ok=True)
@@ -941,6 +941,8 @@ def _restore_backup_archive(archive_path: Path, staging_root: Path) -> dict[str,
                     created_dir.rmdir()
                 except OSError:
                     pass
+            if isinstance(exc, OSError):
+                raise HTTPException(status_code=500, detail="Restore failed; newly created files were rolled back where possible.") from exc
             raise
     except Exception:
         raise
