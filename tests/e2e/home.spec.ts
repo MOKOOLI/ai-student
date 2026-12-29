@@ -331,11 +331,11 @@ test("workbench synthesizes and downloads a local WAV chunk", async ({ page }) =
   }));
   await page.goto("/workbench");
   await page.getByRole("button", { name: /یادگیری شنیداری/ }).click();
-  await expect(page.getByLabel("صدای نصب‌شده روی سیستم")).toBeEnabled();
   await page.getByLabel("عنوان محتوا").fill("Revision");
   await page.getByLabel("متن منبع").fill("Mitochondria generate ATP during cellular respiration. Enzymes accelerate biochemical reactions.");
   await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
   await expect(page.getByText(/Mitochondria generate ATP/)).toBeVisible();
+  await expect(page.getByLabel("صدای نصب‌شده روی سیستم")).toBeEnabled();
   await page.getByRole("button", { name: "تولید فایل صوتی WAV" }).click();
   await expect(page.locator("audio")).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
