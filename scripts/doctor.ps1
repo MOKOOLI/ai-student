@@ -54,7 +54,7 @@ if (-not $pythonPath) {
 
     $probe = @'
 import importlib.util, json
-modules = ["fastapi", "uvicorn", "pydantic", "pypdf", "pptx", "PIL", "pytesseract", "faster_whisper", "sentence_transformers"]
+modules = ["fastapi", "uvicorn", "pydantic", "pypdf", "pptx", "PIL", "pytesseract", "faster_whisper", "sentence_transformers", "pyttsx3"]
 print(json.dumps({name: importlib.util.find_spec(name) is not None for name in modules}))
 '@
     try {
@@ -67,7 +67,7 @@ print(json.dumps({name: importlib.util.find_spec(name) is not None for name in m
                 Add-Check "Python package: $name" "fail" $true "Missing. Install services/ai-engine/requirements-dev.txt."
             }
         }
-        foreach ($name in @("PIL", "pytesseract", "faster_whisper", "sentence_transformers")) {
+        foreach ($name in @("PIL", "pytesseract", "faster_whisper", "sentence_transformers", "pyttsx3")) {
             if ($modules.$name) {
                 Add-Check "Optional Python package: $name" "pass" $false "Installed."
             } else {
