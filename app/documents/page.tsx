@@ -8,7 +8,7 @@ const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000
 type DocumentMeta = {
   document_id: string;
   filename: string;
-  format: "docx" | "pptx";
+  format: string;
   file_size_bytes: number;
   block_count: number;
   extracted_characters: number;
@@ -45,6 +45,8 @@ export default function DocumentsPage() {
   const [hasSearched, setHasSearched] = useState(false);
   const [query, setQuery] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [ocrLanguage, setOcrLanguage] = useState("eng");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -85,6 +87,24 @@ export default function DocumentsPage() {
     } finally {
       setBusy("");
     }
+  }
+
+
+  async function uploadImageForOcr(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!imageFile) return;
+    setBusy("ocr"); setError(""); setNotice("");
+    try {
+      const form = new FormData(); form.append("file", imageFile);
+      const response = await fetch(`${API_BASE}/api/v1/documents/ocr?language=${encodeURIComponent(ocrLanguage.trim())}`, { method: "POST", body: form });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || `OCR failed (HTTP ${response.status})`);
+      setNotice(`Indexed ${body.filename}: ${body.block_count} OCR lines. Confidence is heuristic; verify against the image.`);
+      setImageFile(null);
+      const picker = document.getElementById("ocr-image-file") as HTMLInputElement | null; if (picker) picker.value = "";
+      await loadDocuments(); await openDocument(body.document_id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Local image OCR failed."); }
+    finally { setBusy(""); }
   }
 
   async function openDocument(id: string) {
@@ -170,7 +190,7 @@ export default function DocumentsPage() {
 
       {error && <p className="documents-error" role="alert">{error}</p>}
       {notice && <p className="documents-notice" role="status">{notice}</p>}
-      <p className="documents-disclaimer">Current extraction covers text and table rows only. Embedded images, diagrams, speaker notes and media are not included. Search uses lexical BM25 ranking, not semantic understanding; verify important information against the original file.</p>
+      <p className="documents-disclaimer">Office extraction covers text and table rows; raster images can be indexed with optional local Tesseract OCR. Embedded PDF page rasterization is not yet automatic. OCR confidence is heuristic and search is lexical BM25; verify important information against the original source.</p>
     </main>
   );
 }
