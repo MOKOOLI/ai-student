@@ -309,7 +309,12 @@ def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
     return StreamingResponse(
         BytesIO(audio),
         media_type="audio/wav",
-        headers={"Content-Disposition": 'attachment; filename="ai-student-audio.wav"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="ai-student-audio.wav"',
+            "Cache-Control": "no-store, max-age=0",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 @router.post("/audio-script")
