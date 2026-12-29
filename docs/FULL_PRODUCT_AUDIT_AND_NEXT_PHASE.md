@@ -135,4 +135,16 @@ The current integrated batch adds:
 - Direct loading of actual learner-wide analytics and the current capacity-aware seven-day study plan.
 - API and Playwright coverage for recovery, deletion, optional TTS, WAV cleanup, browser playback/download and live analytics loading.
 
-The implementation was merged to main in PR #73 (commit 9119b93c5d03eca850c60397eed84c1c02c11377). All eight PR checks passed: 185 backend tests, 10 browser tests, TypeScript, production build, dependency audits and CodeQL with no new alerts. Post-merge checks are running. The change is not yet confirmed deployed. Actual Windows SAPI voice availability, Persian voice quality, playback behavior on the owner's device, and persistent audio-revision organization remain owner-device or future product acceptance work. The 100-task ledger intentionally does not mark the complete Problem Solver or Audio Learning modules as finished.
+The implementation was merged to main in PR #73 (commit 9119b93c5d03eca850c60397eed84c1c02c11377). All eight PR checks passed: 185 backend tests, 10 browser tests, TypeScript, production build, dependency audits and CodeQL with no new alerts. Post-merge checks passed on the latest mainline snapshot. The change is not confirmed deployed. Actual Windows SAPI voice availability, Persian voice quality, playback behavior on the owner's device, and persistent audio-revision organization remain owner-device or future product acceptance work. The 100-task ledger intentionally does not mark the complete Problem Solver or Audio Learning modules as finished.
+
+## Implementation update — local backup export — 29 December 2026
+
+PR [#74](https://github.com/MOKOOLI/ai-student/pull/74) was merged to main as `3c2861d5bf19297bb16c93ef4df94f78de690768`. It adds:
+- A bounded local ZIP export at `GET /api/v1/data/backup`.
+- A versioned manifest with file paths, sizes, UTC timestamp and SHA-256 checksums.
+- Exclusion of symbolic links, hidden paths, cache/temp directories, lock files and partial files; path validation before reads.
+- Limits of 5,000 files and 2 GiB of source data, with temporary archive generation and no retained server-side backup copy.
+- A direct backup-download link in the Persian RTL workbench.
+- Six backend tests and one Playwright test, plus privacy and local-readiness documentation.
+
+Validation on the PR head passed: 191 backend tests, 11 browser tests, TypeScript/build checks, npm and Python dependency audits, and Python plus JavaScript/TypeScript CodeQL. This is an export-only feature. Automated restore/import and a one-click full-data deletion control remain incomplete. Vercel production freshness and owner-device validation are still not confirmed.
