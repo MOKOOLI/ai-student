@@ -1130,7 +1130,7 @@ export default function Home() {
               <strong>{file ? file.name : "Drop your video here"}</strong>
               <span>{file ? `${(file.size / (1024 * 1024)).toFixed(1)} MB · Ready to upload` : "or click to browse · MP4, MOV, MKV, WEBM"}</span>
             </label>
-            <div className="upload-footer"><span><i /> PRIVATE LOCAL PROCESSING</span><div className="upload-actions"><button className="primary-button" disabled={!file || (!!busy && busy !== "upload")} onClick={upload}>{busy === "upload" ? "Uploading…" : error && file ? "Retry upload" : "Upload lecture"} <b>↗</b></button>{busy === "upload" && <button className="upload-cancel" type="button" onClick={cancelUpload}>Cancel</button>}</div></div>
+            <div className="upload-footer"><span><i /> PRIVATE LOCAL PROCESSING</span><div className="upload-actions"><button className="primary-button" disabled={!file || !!busy} onClick={upload}>{busy === "upload" ? "Uploading…" : (error && file) || notice.startsWith("Upload cancelled") ? "Retry upload" : "Upload lecture"} <b>↗</b></button>{busy === "upload" && <button className="upload-cancel" type="button" onClick={cancelUpload}>Cancel</button>}</div></div>
             {busy === "upload" && <div className="upload-progress" role="status" aria-live="polite"><div className="upload-progress-label"><span>Uploading to local engine</span><strong>{uploadProgress}%</strong></div><progress max={100} value={uploadProgress} aria-label="Video upload progress" /> </div>}
           </div>
           <div className="panel privacy-panel">
