@@ -17,7 +17,7 @@ def backup_client(tmp_path, monkeypatch):
     return TestClient(main.app), data_root
 
 
-def make_backup(files, *, overrides=None, archive_names=None, symlink_paths=()):
+def make_backup(files, *, overrides=None, archive_names=None, symlink_paths=(), archive_content_overrides=None):
     manifest_files = []
     for name, content in files.items():
         manifest_files.append({
@@ -43,7 +43,7 @@ def make_backup(files, *, overrides=None, archive_names=None, symlink_paths=()):
             if name in symlink_paths:
                 info.create_system = 3
                 info.external_attr = (stat.S_IFLNK | 0o777) << 16
-            archive.writestr(info, files[name])
+            archive.writestr(info, (archive_content_overrides or {}).get(name, files.get(name, b"unlisted")))
     return output.getvalue()
 
 
@@ -203,8 +203,10 @@ def test_restore_rejects_conflicts_without_partially_importing_other_files(backu
 def test_restore_rejects_tampered_content_without_writing_files(backup_client):
     client, root = backup_client
     payload = make_backup({"data/lesson.txt": b"original"})
-    with zipfile.ZipFile(io.BytesIO(payload), "a") as archive:
-        archive.writestr("data/lesson.txt", b"tampered")
+    payload = make_backup(
+        {"data/lesson.txt": b"original"},
+        archive_content_overrides={"data/lesson.txt": b"tampered"},
+    )
 
     response = post_restore(client, payload)
 
