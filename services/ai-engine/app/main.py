@@ -1217,7 +1217,7 @@ def search_video_knowledge(
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 content = str(segment.get("text", "")).strip()
                 if query_folded in content.casefold():
@@ -1434,6 +1434,8 @@ def export_lecture_notes(job_id: str):
         if transcript_path.is_file():
             transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for segment in transcript.get("segments", []):
+                if len(evidence) >= 2_000:
+                    break
                 content = str(segment.get("text", "")).strip()
                 if content:
                     entries.append({
@@ -1738,6 +1740,8 @@ def build_lecture_knowledge_graph(
         if ocr_path.is_file():
             ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
             for item in ocr.get("results", []):
+                if len(evidence) >= 2_000:
+                    break
                 content = str(item.get("text", "")).strip()
                 if content:
                     evidence_segments.append({"timestamp_seconds": float(item["timestamp_seconds"]), "source": "slide OCR", "text": content, "frame": item.get("frame")})
@@ -4356,7 +4360,7 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
                     })
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
+            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
             for index, item in enumerate(ocr.get("results", []), start=1):
                 content = str(item.get("text", "")).strip()
                 matched = sorted({t for t in tokens if t in content.casefold()})
