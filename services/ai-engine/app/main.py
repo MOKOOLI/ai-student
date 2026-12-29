@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import shutil
 import subprocess
+import threading
 import uuid
 import urllib.error
 import urllib.parse
@@ -3891,16 +3892,20 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
 
 
 
+_JSON_WRITE_LOCK = threading.RLock()
+
+
 def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 * 1024, error_detail: str = "Could not safely save local learning data.") -> None:
-    """Write bounded JSON with replace semantics so a failed write preserves the prior file."""
+    """Write bounded JSON with serialized in-process replacement and atomic destination updates."""
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(value, ensure_ascii=False, indent=2)
     if len(serialized.encode("utf-8")) > max_bytes:
         raise HTTPException(status_code=413, detail="Local learning data exceeds its safety limit.")
     temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text(serialized, encoding="utf-8")
-        os.replace(temporary, path)
+        with _JSON_WRITE_LOCK:
+            temporary.write_text(serialized, encoding="utf-8")
+            os.replace(temporary, path)
     except OSError as exc:
         try:
             temporary.unlink(missing_ok=True)
