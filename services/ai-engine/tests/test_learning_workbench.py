@@ -352,3 +352,20 @@ def test_audio_revision_integrity_failure_is_rejected(monkeypatch, tmp_path):
     revision_id = saved.json()["revision_id"]
     (tmp_path / "audio_revisions" / f"{revision_id}.wav").write_bytes(b"corrupt")
     assert client.get(f"/api/v1/workbench/audio-revisions/{revision_id}/audio").status_code == 500
+
+
+def test_audio_revision_library_enforces_item_and_storage_quotas(monkeypatch, tmp_path):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    import app.learning_workbench as workbench
+    monkeypatch.setattr(workbench, "_AUDIO_LIBRARY_DIR", tmp_path / "audio_revisions")
+    monkeypatch.setattr(workbench, "_AUDIO_REVISION_MAX_ITEMS", 0)
+    full = client.post("/api/v1/workbench/audio-revisions", json={"title": "Quota", "text": "A valid audio quota test passage."})
+    assert full.status_code == 413
+    assert not (tmp_path / "audio_revisions").exists() or list((tmp_path / "audio_revisions").iterdir()) == []
+
+    monkeypatch.setattr(workbench, "_AUDIO_REVISION_MAX_ITEMS", 100)
+    monkeypatch.setattr(workbench, "_AUDIO_REVISION_MAX_TOTAL_BYTES", 1)
+    too_large = client.post("/api/v1/workbench/audio-revisions", json={"title": "Quota", "text": "A valid audio quota test passage."})
+    assert too_large.status_code == 413
+    assert list((tmp_path / "audio_revisions").iterdir()) == []

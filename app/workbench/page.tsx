@@ -84,7 +84,12 @@ export default function WorkbenchPage() {
     if (mode !== "audio") return;
     let active = true;
     setAudioVoiceStatus("loading");
-    void loadAudioRevisions();
+    setAudioLibraryBusy(true);
+    fetch(API + "/api/v1/workbench/audio-revisions?limit=30")
+      .then(async response => { const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "کتابخانه صوتی بارگذاری نشد."); return body; })
+      .then(body => { if (active) setAudioRevisions(Array.isArray(body.revisions) ? body.revisions : []); })
+      .catch(cause => { if (active) setAudioError(cause instanceof Error ? cause.message : "کتابخانه صوتی در دسترس نیست."); })
+      .finally(() => { if (active) setAudioLibraryBusy(false); });
     fetch(API + "/api/v1/workbench/audio-voices")
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));

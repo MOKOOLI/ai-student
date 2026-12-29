@@ -393,6 +393,14 @@ def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
 @router.post("/audio-revisions", status_code=201)
 def save_audio_revision(payload: AudioRevisionRequest) -> dict[str, Any]:
     """Synthesize and retain one bounded WAV revision in the local data directory."""
+    with _AUDIO_LIBRARY_LOCK:
+        _AUDIO_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+        existing_count = sum(1 for path in _AUDIO_LIBRARY_DIR.glob("*.json") if path.is_file() and not path.is_symlink())
+        current_bytes = sum(path.stat().st_size for path in _AUDIO_LIBRARY_DIR.glob("*.wav") if path.is_file() and not path.is_symlink())
+        if existing_count >= _AUDIO_REVISION_MAX_ITEMS:
+            raise HTTPException(status_code=413, detail="Audio revision library is full (100 items); delete older revisions first.")
+        if current_bytes >= _AUDIO_REVISION_MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="Audio revision library reached its 250 MiB storage limit.")
     audio = _synthesize_wav_bytes(payload)
     revision_id = uuid.uuid4().hex
     metadata = {
