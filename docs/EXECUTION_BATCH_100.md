@@ -152,7 +152,7 @@ Do not announce a 99% readiness state or public release until the latest fronten
 PR [#72](https://github.com/MOKOOLI/ai-student/pull/72) extends the existing 100-task batch with a connected, Persian RTL learning-workbench foundation:
 - Problem Solver: five-step reasoning scaffold and learner-level prompts; it does not validate or generate domain solutions.
 - Language Coach: source-grounded cloze retrieval practice with answer reveal; it is not yet a grammar-aware multilingual coach.
-- Presentation Maker: source-traceable editable outline; PPTX export and citation/visual authoring remain open.
+- Presentation Maker: source-traceable editable outline; PowerPoint export is now implemented in PR #72; citation/visual authoring remain open.
 - Audio Learning: segmented TTS-ready text; local speech synthesis and playback remain open.
 - Performance Analyst: denominator-aware activity ratios; longitudinal, validated learning analytics remain open.
 - Added a responsive /workbench page and homepage navigation link for all five workflows.
