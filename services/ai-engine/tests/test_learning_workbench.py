@@ -2,6 +2,11 @@ from io import BytesIO
 import sys
 from types import SimpleNamespace
 
+import pytest
+from pydantic import ValidationError
+
+from app.learning_workbench import AudioSynthesisRequest
+
 from fastapi.testclient import TestClient
 from pptx import Presentation
 
@@ -265,9 +270,8 @@ def test_audio_script_rejects_chunk_limit_that_would_drop_source_content():
 def test_local_audio_synthesis_rejects_blank_text_and_non_finite_volume():
     blank = client.post("/api/v1/workbench/audio-wav", json={"text": "   "})
     assert blank.status_code == 422
-    non_finite = client.post(
-        "/api/v1/workbench/audio-wav",
-        content=b'{"text":"This is a short offline speech synthesis test.","volume":NaN}',
-        headers={"Content-Type": "application/json"},
-    )
-    assert non_finite.status_code == 422
+    with pytest.raises(ValidationError):
+        AudioSynthesisRequest(
+            text="This is a short offline speech synthesis test.",
+            volume=float("nan"),
+        )
