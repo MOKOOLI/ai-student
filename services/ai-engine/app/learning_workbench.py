@@ -131,9 +131,10 @@ def create_presentation_outline(payload: PresentationRequest) -> dict[str, Any]:
     sentences = _sentences(payload.text)
     if not sentences:
         sentences = [payload.text.strip()]
-    count = min(payload.slide_count, len(sentences) + 2)
-    body_slots = max(1, count - 2)
-    groups = [sentences[i::body_slots] for i in range(body_slots)]
+    count = payload.slide_count
+    body_slots = max(0, count - 3)
+    chunk_size = max(1, (len(sentences) + body_slots - 1) // body_slots) if body_slots else 1
+    groups = [sentences[i:i + chunk_size] for i in range(0, len(sentences), chunk_size)][:body_slots]
     slides = [
         {"slide": 1, "kind": "title", "title": payload.title, "key_points": [], "source_excerpt": None},
         {"slide": 2, "kind": "objectives", "title": "Learning objectives", "key_points": [
