@@ -59,6 +59,19 @@ def test_presentation_outline_keeps_source_excerpts():
     assert any(slide["source_excerpt"] for slide in body["slides"])
 
 
+
+def test_presentation_outline_respects_minimum_slide_limit_and_keeps_conclusion():
+    response = client.post("/api/v1/workbench/presentation-outline", json={
+        "title": "Short deck",
+        "text": "A sufficiently long source sentence contains a useful concept for a short slide deck.",
+        "slide_count": 3,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["slide_count"] == 3
+    assert len(body["slides"]) == 3
+    assert body["slides"][-1]["kind"] == "conclusion"
+
 def test_audio_script_is_segmented_and_does_not_claim_audio_created():
     response = client.post("/api/v1/workbench/audio-script", json={
         "title": "Revision",
