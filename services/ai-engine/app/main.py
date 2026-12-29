@@ -2733,6 +2733,48 @@ def _exam_source_evidence(job_id: str) -> list[dict[str, Any]]:
     return evidence[:60]
 
 
+
+def _validate_tutor_session_store(value: Any) -> dict[str, dict[str, Any]]:
+    """Validate bounded local tutor history before it enters a model prompt."""
+    if not isinstance(value, dict) or len(value) > 100:
+        raise ValueError("Tutor session store must contain at most 100 sessions.")
+    for session_id, session in value.items():
+        if (
+            not isinstance(session_id, str) or len(session_id) != 32
+            or any(char not in "0123456789abcdef" for char in session_id.lower())
+            or not isinstance(session, dict)
+        ):
+            raise ValueError("Tutor session record has an invalid identity or shape.")
+        messages = session.get("messages", [])
+        if not isinstance(messages, list) or len(messages) > 200:
+            raise ValueError("Tutor session history must contain at most 200 messages.")
+        for message in messages:
+            if not isinstance(message, dict):
+                raise ValueError("Tutor message must be an object.")
+            role, content = message.get("role", "user"), message.get("content", "")
+            if role not in {"user", "assistant"} or not isinstance(content, str) or len(content) > 12_000:
+                raise ValueError("Tutor message role or content is invalid.")
+            evidence_ids = message.get("evidence_ids", [])
+            if not isinstance(evidence_ids, list) or len(evidence_ids) > 60 or any(
+                not isinstance(item, str) or len(item) > 80 for item in evidence_ids
+            ):
+                raise ValueError("Tutor message evidence references are invalid.")
+    return value
+
+
+def _read_tutor_session_store(path: Path, *, error_detail: str) -> dict[str, dict[str, Any]]:
+    """Read a bounded tutor history and validate every message before prompt construction."""
+    try:
+        if not path.is_file():
+            return {}
+        if path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Tutor session store exceeds 5 MiB.")
+        return _validate_tutor_session_store(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail=error_detail) from exc
+
+
+
 def _read_exam_sessions(job_dir: Path) -> list[dict[str, Any]]:
     path = job_dir / "exam_sessions.json"
     try:
@@ -3835,17 +3877,9 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
     base_url, model = _local_ollama_config()
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
     sessions_path = DATA_ROOT / "library_tutor_sessions.json"
-    try:
-        if sessions_path.is_file() and sessions_path.stat().st_size > 5 * 1024 * 1024:
-            raise ValueError("Library tutor session store exceeds 5 MiB.")
-        sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
-        if not isinstance(sessions, dict) or len(sessions) > 100:
-            raise ValueError("Invalid or oversized library tutor session store")
-        if any(not isinstance(key, str) or len(key) != 32 or not isinstance(value, dict)
-               or not isinstance(value.get("messages", []), list) for key, value in sessions.items()):
-            raise ValueError("Invalid library tutor session record")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved library tutor sessions are invalid.") from exc
+    sessions = _read_tutor_session_store(
+        sessions_path, error_detail="Saved library tutor sessions are invalid."
+    )
 
     session_id = payload.session_id or uuid.uuid4().hex
     session = sessions.get(session_id, {"messages": []})
@@ -4446,17 +4480,9 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
 
     base_url, model = _local_ollama_config()
     sessions_path = job_dir / "tutor_sessions.json"
-    try:
-        if sessions_path.is_file() and sessions_path.stat().st_size > 5 * 1024 * 1024:
-            raise ValueError("Tutor session store exceeds 5 MiB.")
-        sessions = json.loads(sessions_path.read_text(encoding="utf-8")) if sessions_path.is_file() else {}
-        if not isinstance(sessions, dict) or len(sessions) > 100:
-            raise ValueError("Invalid or oversized tutor session store")
-        if any(not isinstance(key, str) or len(key) != 32 or not isinstance(value, dict)
-               or not isinstance(value.get("messages", []), list) for key, value in sessions.items()):
-            raise ValueError("Invalid tutor session record")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved tutor sessions are invalid.") from exc
+    sessions = _read_tutor_session_store(
+        sessions_path, error_detail="Saved tutor sessions are invalid."
+    )
 
     session_id = payload.session_id or uuid.uuid4().hex
     session = sessions.get(session_id, {"messages": []})
