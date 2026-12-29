@@ -4296,6 +4296,7 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
 
     lecture_evidence_count = len(evidence)
     research_document_count = 0
+    research_index_characters = 0
     if payload.include_research and RESEARCH_DIR.is_dir():
         research_paths = sorted(RESEARCH_DIR.glob("*/document.json"), key=lambda item: item.parent.name)[:MAX_RESEARCH_INDEX_DOCUMENTS]
         for path in research_paths:
@@ -4311,6 +4312,9 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
                     if len(evidence) >= 2_000:
                         break
                     content = page.get("text", "").strip()
+                    if research_index_characters + len(content) > MAX_RESEARCH_INDEX_CHARACTERS:
+                        break
+                    research_index_characters += len(content)
                     matched = sorted({token for token in tokens if token in content.casefold()})
                     if not matched:
                         continue
