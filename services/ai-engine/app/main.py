@@ -4056,6 +4056,8 @@ def submit_library_practice_step(payload: LibraryPracticeStepRequest) -> dict[st
     session = sessions.get(payload.session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Practice session was not found.")
+    if session.get("stage") != "awaiting_step":
+        raise HTTPException(status_code=409, detail="This practice session is no longer accepting intermediate steps.")
     attempts = session.get("attempts", [])
     if len(attempts) >= 8:
         raise HTTPException(status_code=409, detail="This practice session reached its eight-step limit.")
@@ -4106,6 +4108,10 @@ def reveal_library_practice_solution(payload: LibraryPracticeSolutionRequest) ->
     session = sessions.get(payload.session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Practice session was not found.")
+    if session.get("stage") == "solution_revealed":
+        raise HTTPException(status_code=409, detail="The worked solution has already been revealed for this practice session.")
+    if session.get("stage") != "awaiting_step":
+        raise HTTPException(status_code=409, detail="This practice session is not ready for a worked solution.")
     if not session.get("attempts"):
         raise HTTPException(status_code=409, detail="Submit at least one intermediate step before requesting a worked solution.")
     evidence = session.get("evidence", [])

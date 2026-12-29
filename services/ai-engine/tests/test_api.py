@@ -2389,6 +2389,18 @@ def test_library_practice_stages_hints_feedback_and_solution_after_attempt(clien
     assert "recognition followed by activation" in solution.json()["solution"]
     assert solution.json()["evidence"][0]["evidence_id"].startswith("P")
 
+    # A revealed solution is a terminal state: no more learner steps or repeated
+    # solution-generation calls should be accepted for the same session.
+    late_step = client.post("/api/v1/library/practice/step", json={
+        "session_id": body["session_id"],
+        "learner_step": "A late step after the solution.",
+    })
+    assert late_step.status_code == 409
+    repeated_solution = client.post("/api/v1/library/practice/solution", json={
+        "session_id": body["session_id"],
+    })
+    assert repeated_solution.status_code == 409
+
 
 def test_library_practice_requires_source_evidence_and_valid_session(client, monkeypatch):
     folder = main.JOB_DIR / ("6" * 32)
