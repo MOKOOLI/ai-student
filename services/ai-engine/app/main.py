@@ -23,7 +23,7 @@ from pypdf import PdfReader
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
-from app.document_ingestion import DOCUMENTS_DIR, _iter_document_paths, _read_stored_document, router as document_router
+from app.document_ingestion import DOCUMENTS_DIR, _read_stored_document, router as document_router
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.getenv("AI_STUDENT_DATA_DIR", str(APP_ROOT / "data"))).resolve()
@@ -389,7 +389,7 @@ def search_research_documents(
                 break
 
     if len(corpus) < 10000 and DOCUMENTS_DIR.is_dir():
-        for path in _iter_document_paths():
+        for path in sorted(DOCUMENTS_DIR.glob("*.json"), key=lambda item: item.name)[:500]:
             try:
                 stored = _read_stored_document(path)
                 metadata, blocks = stored["metadata"], stored["blocks"]
