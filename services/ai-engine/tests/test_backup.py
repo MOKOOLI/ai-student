@@ -340,6 +340,14 @@ def test_restore_rolls_back_new_files_if_a_later_file_cannot_be_written(backup_c
     assert not (root / "second").exists()
 
 
+def test_restore_accepts_empty_backup_as_a_no_op(backup_client):
+    client, root = backup_client
+    response = post_restore(client, make_backup({}))
+    assert response.status_code == 200
+    assert response.json()["file_count"] == 0
+    assert root.is_dir()
+
+
 def test_restore_rejects_file_as_parent_directory(backup_client):
     client, root = backup_client
     (root / "folder").write_text("not a directory", encoding="utf-8")
