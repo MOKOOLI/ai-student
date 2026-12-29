@@ -16,14 +16,14 @@ They are intentionally source-grounded and do not require a cloud model or paid 
 
 ## Safety and product boundaries
 
-- All processing in these endpoints is deterministic and local to the API process.
+- Deterministic workbench endpoints run locally; optional WAV synthesis uses an installed operating-system voice. The separate source-grounded practice workflow calls only the configured loopback Ollama model.
 - Request text and output sizes are bounded with Pydantic constraints.
 - The language exercise selector is a transparent heuristic, not a grammar engine.
 - Presentation content is an outline, not a rendered deck; verify claims and add citations.
 - Audio scripts are deterministic; optional WAV synthesis uses pyttsx3 and voices already installed on the operating system. No network fallback exists. Each synthesis request is capped at 6,000 characters and 25 MiB output; its temporary WAV is removed after bytes are read.
 - Performance ratios describe recorded attempts only. They are not validated learning outcomes.
 - The problem solver structures the learner's reasoning and does not invent a domain answer.
-- These endpoints do not persist submitted text or create external network calls.
+- Workbench text-generation and synthesis requests do not persist the submitted passage or call an external service. Guided practice intentionally persists the question, selected local evidence, learner steps and feedback in the bounded local session store so it can be resumed or deleted.
 
 ## Verification matrix
 
