@@ -27,6 +27,123 @@ MAX_INDEXED_DOCUMENTS = 500
 _DOCUMENT_WRITE_LOCK = threading.RLock()
 
 
+
+MAX_OCR_IMAGE_BYTES = 15 * 1024 * 1024
+MAX_OCR_IMAGE_PIXELS = 20_000_000
+MAX_OCR_TEXT_CHARACTERS = 500_000
+OCR_TIMEOUT_SECONDS = 30
+
+
+def _ocr_image_blocks(raw: bytes, language: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run bounded optional local OCR and preserve image/line provenance."""
+    try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+        import pytesseract
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="Local image OCR is unavailable. Install the optional OCR requirements and Tesseract executable.") from exc
+    try:
+        with Image.open(io.BytesIO(raw)) as source:
+            width, height = source.size
+            if width < 1 or height < 1 or width * height > MAX_OCR_IMAGE_PIXELS:
+                raise HTTPException(status_code=413, detail="The image dimensions exceed the local OCR safety limit.")
+            if getattr(source, "n_frames", 1) != 1:
+                raise HTTPException(status_code=415, detail="Animated and multi-frame images are not supported for OCR.")
+            source.verify()
+        with Image.open(io.BytesIO(raw)) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.load()
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="The uploaded file is not a supported, valid image.") from exc
+    try:
+        version = str(pytesseract.get_tesseract_version())
+        data = pytesseract.image_to_data(image, lang=language, output_type=pytesseract.Output.DICT, timeout=OCR_TIMEOUT_SECONDS)
+    except Exception as exc:
+        name = type(exc).__name__
+        if "NotFound" in name:
+            raise HTTPException(status_code=503, detail="Tesseract is not installed or is not available on PATH.") from exc
+        if isinstance(exc, RuntimeError) and "timeout" in str(exc).casefold():
+            raise HTTPException(status_code=504, detail="Local OCR exceeded its 30-second processing limit.") from exc
+        raise HTTPException(status_code=503, detail="Local OCR could not process this image. Check Tesseract and the selected language pack.") from exc
+    keys = ("text", "conf", "block_num", "par_num", "line_num")
+    if not isinstance(data, dict) or any(not isinstance(data.get(key), list) for key in keys):
+        raise HTTPException(status_code=502, detail="The local OCR engine returned an invalid result.")
+    lengths = {len(data[key]) for key in keys}
+    if len(lengths) != 1 or (lengths and next(iter(lengths)) > 100_000):
+        raise HTTPException(status_code=502, detail="The local OCR engine returned an oversized or inconsistent result.")
+    lines: dict[tuple[int, int, int], list[tuple[str, float]]] = {}
+    for i, raw_word in enumerate(data["text"]):
+        word = str(raw_word).strip()
+        try:
+            confidence = float(data["conf"][i])
+            key = (int(data["block_num"][i]), int(data["par_num"][i]), int(data["line_num"][i]))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not word or not math.isfinite(confidence) or confidence < 0:
+            continue
+        lines.setdefault(key, []).append((word, confidence))
+    blocks = []
+    total_chars = 0
+    for line_index, (_, words) in enumerate(sorted(lines.items()), start=1):
+        line = " ".join(word for word, _ in words)
+        remaining = MAX_OCR_TEXT_CHARACTERS - total_chars
+        if remaining <= 0:
+            break
+        line = line[:remaining]
+        if line:
+            blocks.append({
+                "source_type": "image_ocr_line",
+                "source_index": 1,
+                "line_index": line_index,
+                "ocr_confidence": round(sum(score for _, score in words) / len(words), 2),
+                "text": line,
+                "text_origin": "local_ocr_uncertain",
+            })
+            total_chars += len(line)
+    confidences = [score for words in lines.values() for _, score in words]
+    return blocks, {
+        "engine": "tesseract", "engine_version": version[:80], "language": language,
+        "image_width": width, "image_height": height,
+        "mean_word_confidence": round(sum(confidences) / len(confidences), 2) if confidences else None,
+        "cloud_processing": False,
+    }
+
+
+@router.post("/ocr")
+async def ingest_image_with_local_ocr(
+    file: UploadFile = File(...),
+    language: str = Query("eng", min_length=3, max_length=40, pattern="^[A-Za-z_+]+$"),
+) -> dict[str, Any]:
+    """Index a single raster image using optional local Tesseract OCR."""
+    original_name = Path(file.filename or "image").name
+    raw = await file.read(MAX_OCR_IMAGE_BYTES + 1)
+    await file.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="The uploaded image is empty.")
+    if len(raw) > MAX_OCR_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="The image exceeds the 15 MiB local OCR upload limit.")
+    blocks, ocr_metadata = _ocr_image_blocks(raw, language)
+    if not blocks:
+        raise HTTPException(status_code=422, detail="No readable text was detected in the image.")
+    document_id = uuid.uuid4().hex
+    metadata = {
+        "document_id": document_id, "filename": original_name, "format": "image",
+        "file_size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        "block_count": len(blocks), "extracted_characters": sum(len(block["text"]) for block in blocks),
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "extraction_method": "local_tesseract_ocr", "ocr": ocr_metadata,
+        "limitations": [
+            "OCR text is uncertain and must be checked against the original image.",
+            "OCR confidence is a heuristic, not a calibrated probability of correctness.",
+            "No cloud processing or remote OCR service is used.",
+        ],
+        "cloud_processing": False,
+    }
+    _write_document_atomically(DOCUMENTS_DIR / f"{document_id}.json", {"metadata": metadata, "blocks": blocks})
+    return {"status": "indexed", **metadata}
+
+
 def _extract_docx(raw: bytes) -> list[dict[str, Any]]:
     from docx import Document
 

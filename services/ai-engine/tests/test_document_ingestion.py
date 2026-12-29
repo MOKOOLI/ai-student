@@ -276,3 +276,84 @@ def test_document_ingestion_rejects_high_expansion_ratio(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         document_ingestion._validate_zip(output.getvalue())
     assert exc.value.status_code == 413
+
+
+def _png_image_bytes() -> bytes:
+    from PIL import Image
+    output = io.BytesIO()
+    Image.new("RGB", (8, 8), color="white").save(output, format="PNG")
+    return output.getvalue()
+
+
+def _mock_ocr_module(monkeypatch, *, words=None, failure=None):
+    import sys
+    import types
+    module = types.SimpleNamespace()
+    module.Output = types.SimpleNamespace(DICT="dict")
+    module.get_tesseract_version = lambda: "5.3.0"
+    if failure is not None:
+        def fail(*args, **kwargs):
+            raise failure
+        module.image_to_data = fail
+    else:
+        values = words if words is not None else ["CAR", "T-cell", "manufacturing"]
+        module.image_to_data = lambda *args, **kwargs: {
+            "text": values, "conf": ["92"] * len(values),
+            "block_num": ["1"] * len(values), "par_num": ["1"] * len(values),
+            "line_num": ["1"] * len(values),
+        }
+    monkeypatch.setitem(sys.modules, "pytesseract", module)
+
+
+def test_local_image_ocr_indexes_uncertain_text_with_provenance(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    _mock_ocr_module(monkeypatch)
+    client = TestClient(main.app)
+    response = client.post("/api/v1/documents/ocr?language=eng", files={"file": ("slide.png", _png_image_bytes(), "image/png")})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["extraction_method"] == "local_tesseract_ocr"
+    assert body["cloud_processing"] is False
+    stored = client.get(f"/api/v1/documents/{body['document_id']}").json()
+    assert stored["blocks"][0]["source_type"] == "image_ocr_line"
+    assert stored["blocks"][0]["text_origin"] == "local_ocr_uncertain"
+    assert stored["blocks"][0]["text"] == "CAR T-cell manufacturing"
+    assert stored["metadata"]["ocr"]["engine"] == "tesseract"
+
+
+def test_local_image_ocr_rejects_invalid_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    _mock_ocr_module(monkeypatch)
+    response = TestClient(main.app).post("/api/v1/documents/ocr", files={"file": ("fake.png", b"not-an-image", "image/png")})
+    assert response.status_code == 422
+    assert not (tmp_path / "documents").exists()
+
+
+def test_local_image_ocr_rejects_oversized_dimensions(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    monkeypatch.setattr(document_ingestion, "MAX_OCR_IMAGE_PIXELS", 16)
+    _mock_ocr_module(monkeypatch)
+    response = TestClient(main.app).post("/api/v1/documents/ocr", files={"file": ("large.png", _png_image_bytes(), "image/png")})
+    assert response.status_code == 413
+
+
+def test_local_image_ocr_reports_missing_tesseract(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    _mock_ocr_module(monkeypatch, failure=RuntimeError("Tesseract executable not found"))
+    response = TestClient(main.app).post("/api/v1/documents/ocr", files={"file": ("slide.png", _png_image_bytes(), "image/png")})
+    assert response.status_code == 503
+
+
+def test_local_image_ocr_rejects_empty_ocr_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    _mock_ocr_module(monkeypatch, words=["", "", ""])
+    response = TestClient(main.app).post("/api/v1/documents/ocr", files={"file": ("blank.png", _png_image_bytes(), "image/png")})
+    assert response.status_code == 422
+    assert not (tmp_path / "documents").exists()
+
+
+def test_local_image_ocr_rejects_unsupported_language_identifier(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    _mock_ocr_module(monkeypatch)
+    response = TestClient(main.app).post("/api/v1/documents/ocr?language=../../eng", files={"file": ("slide.png", _png_image_bytes(), "image/png")})
+    assert response.status_code == 422
