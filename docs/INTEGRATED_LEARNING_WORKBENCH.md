@@ -35,3 +35,17 @@ pytest -q tests/test_learning_workbench.py
 Hardware-bound Whisper, OCR, local Ollama model quality, and real TTS playback remain separate
 owner-device acceptance checks. CI passing does not prove those integrations work on a
 particular Windows installation.
+
+
+## Frontend integration
+
+The Persian RTL interface is available at `/workbench` and linked from the homepage navigation.
+It provides five accessible workflows with explicit loading/error states, bounded form inputs,
+answer reveal for active-recall exercises, a learner-controlled five-step checklist, editable
+slide outline rendering, segmented narration text, and descriptive performance ratios.
+The page calls only the local API base URL configured by `NEXT_PUBLIC_API_BASE_URL`.
+It does not store submitted passages in browser storage or claim audio synthesis, validated
+mastery, or model-generated problem solutions.
+
+A Playwright smoke test covers route access, the problem-solving request, all five workflow
+panels, and the basic interactive flow.
