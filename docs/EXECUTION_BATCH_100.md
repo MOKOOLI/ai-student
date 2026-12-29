@@ -1,0 +1,146 @@
+# AI Student — Consolidated 100-Task Release Execution Batch
+
+**Purpose:** one consolidated execution ledger for the next release cycle. This is an evidence-based checklist, not a claim that all tasks are complete. `[x]` means implementation/automated evidence is already recorded in the repository snapshot; `[ ]` means work or real-world verification remains. The owner-device tasks cannot be honestly marked complete from GitHub CI alone.
+
+**Baseline reviewed:** `main` at `107134be99b8375b55b75b964933f9a15486693b` (2026-12-22). **Release posture:** not yet release-ready; production deployment and local runtime gates remain open. **Constraints:** local-first, free-first, no paid APIs/cloud inference without explicit approval.
+
+## Repository and reproducibility
+
+- [x] **001.** Confirm the default branch is main and repository is public.
+- [x] **002.** Confirm latest recorded main commit is 107134be.
+- [x] **003.** Document the zero-budget and local-first product boundary.
+- [x] **004.** Document all 12 planned product modules.
+- [x] **005.** Document Windows, Python 3.11+, Node 22+ and FFmpeg prerequisites.
+- [x] **006.** Add a read-only Windows readiness doctor.
+- [x] **007.** Validate doctor JSON output in Windows CI.
+- [x] **008.** Document PowerShell 7 and Windows PowerShell 5.1 invocation.
+- [x] **009.** Keep optional dependencies explicitly optional.
+- [ ] **010.** Run a clean-clone install on the owner's Windows machine.
+
+## Backend and media pipeline
+
+- [x] **011.** Verify FastAPI health and API test suite in Windows CI.
+- [x] **012.** Verify bounded video upload validation in code and tests.
+- [x] **013.** Verify FFmpeg extraction endpoint implementation.
+- [x] **014.** Verify timestamped transcript retrieval API.
+- [x] **015.** Verify key-frame extraction endpoint implementation.
+- [x] **016.** Verify optional Whisper transcription integration.
+- [x] **017.** Verify optional Tesseract OCR integration.
+- [x] **018.** Verify transcript and slide timeline provenance.
+- [ ] **019.** Run representative MP4, MOV and malformed media through local FFmpeg.
+- [ ] **020.** Measure CPU Whisper int8 latency and peak memory on the owner's laptop.
+
+## Documents and research
+
+- [x] **021.** Verify PDF extraction retains page-level provenance.
+- [x] **022.** Verify scanned PDF pages are explicitly flagged.
+- [x] **023.** Verify DOCX paragraph and table-row provenance.
+- [x] **024.** Verify PPTX slide, shape and table-row provenance.
+- [x] **025.** Verify document size and extracted-text bounds.
+- [x] **026.** Verify local BM25 search and matched-term explanations.
+- [x] **027.** Verify optional multilingual-E5 hybrid reranking path.
+- [x] **028.** Verify per-paper heuristic evidence matrix limitations are disclosed.
+- [x] **029.** Verify cross-paper alignment preserves per-document page references.
+- [ ] **030.** Test a mixed corpus of scanned PDFs, DOCX and PPTX on Windows.
+
+## Learning workspace and active learning
+
+- [x] **031.** Verify lecture search returns source timestamps.
+- [x] **032.** Verify Ask My Lecture returns evidence excerpts.
+- [x] **033.** Verify source-grounded flashcard generation.
+- [x] **034.** Verify Again/Hard/Good/Easy spaced-repetition scheduling.
+- [x] **035.** Verify local multiple-choice quiz answer checking.
+- [x] **036.** Verify exam answer keys stay hidden before submission.
+- [x] **037.** Verify cross-lecture exam questions cite validated evidence IDs.
+- [x] **038.** Verify duplicate exam submissions are rejected.
+- [x] **039.** Verify guided-practice solutions are gated until learner attempt.
+- [x] **040.** Verify learning analytics reports activity, not unvalidated mastery.
+
+## Tutor, planner and knowledge graph
+
+- [x] **041.** Verify multi-turn lecture tutor API.
+- [x] **042.** Verify library-wide tutor bounds source folders and evidence.
+- [x] **043.** Verify tutor refuses when matching evidence is absent.
+- [x] **044.** Verify adaptive 7-day plan uses due reviews and quiz mistakes.
+- [x] **045.** Verify calendar export uses transparent all-day placeholders.
+- [x] **046.** Verify lecture Knowledge Graph exact-label evidence links.
+- [x] **047.** Verify learner-wide Knowledge Graph merges exact-label concepts.
+- [x] **048.** Verify cross-source graph retains lecture/PDF/Office provenance.
+- [ ] **049.** Run one complete local tutor conversation with Ollama.
+- [ ] **050.** Review graph quality on a multilingual scientific corpus.
+
+## Frontend, UX and browser quality
+
+- [x] **051.** Verify frontend TypeScript check and production build in CI.
+- [x] **052.** Verify Playwright workspace rendering smoke test.
+- [x] **053.** Verify upload gating browser test.
+- [x] **054.** Verify guided-practice browser flow with mocked API.
+- [x] **055.** Verify keyboard navigation smoke coverage.
+- [x] **056.** Verify horizontal overflow at 390px viewport.
+- [x] **057.** Verify horizontal overflow at 430px viewport.
+- [x] **058.** Verify horizontal overflow at 768px viewport.
+- [ ] **059.** Perform full keyboard-only walkthrough with visible-focus review.
+- [ ] **060.** Perform screen-reader and semantic heading/form audit.
+
+## Security, privacy and resilience
+
+- [x] **061.** Verify CodeQL Python analysis passed on latest recorded main.
+- [x] **062.** Verify CodeQL JavaScript/TypeScript analysis passed on latest recorded main.
+- [x] **063.** Verify npm audit passed on latest recorded main.
+- [x] **064.** Verify pip-audit passed with documented Pillow exception.
+- [x] **065.** Verify Ollama configuration is loopback-only by design.
+- [x] **066.** Verify no paid API or hosted model fallback is introduced.
+- [x] **067.** Document known Pillow CVE exception and removal condition.
+- [ ] **068.** Retest Pillow audit when upstream patched release is available.
+- [ ] **069.** Test interrupted JSON-store writes and recovery.
+- [ ] **070.** Test concurrent session-store writes and document single-user boundary.
+
+## Deployment and operations
+
+- [x] **071.** Record the currently READY Vercel production frontend.
+- [x] **072.** Record the exact deployed frontend commit.
+- [x] **073.** Record that latest main frontend rollout is pending quota reset.
+- [ ] **074.** Deploy latest main frontend after free-tier build quota resets.
+- [ ] **075.** Verify production alias serves the new commit.
+- [ ] **076.** Verify frontend-to-local-engine connectivity on a real machine.
+- [ ] **077.** Test upload progress, cancellation, retry and recovery messaging.
+- [ ] **078.** Measure browser performance on desktop and mobile.
+- [ ] **079.** Measure local inference memory and thermal behavior.
+- [ ] **080.** Document backup, export and user-controlled deletion.
+
+## Twelve-module product completion
+
+- [ ] **081.** Complete Video Student real-device workflow.
+- [ ] **082.** Complete Personal Tutor with real local model and evidence review.
+- [ ] **083.** Complete Memory Coach with defensible learner-level mastery validation.
+- [ ] **084.** Complete AI Examiner semantic question generation and adaptive feedback.
+- [ ] **085.** Complete Knowledge Graph multilingual concept normalization.
+- [ ] **086.** Complete Research Assistant scientifically validated extraction.
+- [ ] **087.** Implement Problem Solver with source-grounded step verification.
+- [ ] **088.** Implement Language Coach with multilingual practice.
+- [ ] **089.** Implement Presentation Maker with editable slide export.
+- [ ] **090.** Implement Audio Learning with local audio revision workflow.
+
+## Global readiness and release
+
+- [ ] **091.** Implement Performance Analyst with validated, explainable metrics.
+- [ ] **092.** Implement advanced multi-course study planning.
+- [ ] **093.** Add multilingual interface and localization coverage.
+- [ ] **094.** Complete consent-based live capture design and implementation.
+- [ ] **095.** Complete accessibility review and remediation.
+- [ ] **096.** Complete operational security and threat-model review.
+- [ ] **097.** Complete fresh-install guide and repeatable Windows setup.
+- [ ] **098.** Run end-to-end learner journey with real local media and Ollama.
+- [ ] **099.** Publish privacy and data-handling documentation for public users.
+- [ ] **100.** Approve public release only after all P0 gates have evidence.
+
+## Completion accounting
+
+- Total tracked tasks: 100.
+- Existing implementation/CI evidence recorded: 62.
+- Remaining implementation or real-world verification: 38.
+- The existing checkmarks do not imply successful owner-device execution or current production deployment.
+
+## Release stop conditions
+
+Do not announce a 99% readiness state or public release until the latest frontend is deployed and verified, Windows local media/document ingestion passes, real local Ollama/Whisper/OCR workflows pass, persistence/recovery checks pass, and accessibility/security review is documented. Keep all limitations visible to users.
