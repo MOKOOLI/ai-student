@@ -47,6 +47,9 @@ export default function DocumentsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [ocrLanguage, setOcrLanguage] = useState("eng");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [pdfStartPage, setPdfStartPage] = useState("1");
+  const [pdfMaxPages, setPdfMaxPages] = useState("10");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -104,6 +107,29 @@ export default function DocumentsPage() {
       const picker = document.getElementById("ocr-image-file") as HTMLInputElement | null; if (picker) picker.value = "";
       await loadDocuments(); await openDocument(body.document_id);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Local image OCR failed."); }
+    finally { setBusy(""); }
+  }
+
+
+  async function uploadPdfForOcr(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pdfFile) return;
+    const startPage = Number(pdfStartPage), maxPages = Number(pdfMaxPages);
+    if (!Number.isInteger(startPage) || startPage < 1 || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 20) {
+      setError("Choose a valid start page and a page range from 1 to 20."); return;
+    }
+    setBusy("pdf-ocr"); setError(""); setNotice("");
+    try {
+      const form = new FormData(); form.append("file", pdfFile);
+      const params = new URLSearchParams({ language: ocrLanguage.trim(), start_page: String(startPage), max_pages: String(maxPages) });
+      const response = await fetch(`${API_BASE}/api/v1/documents/pdf-ocr?${params.toString()}`, { method: "POST", body: form });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || `PDF OCR failed (HTTP ${response.status})`);
+      setNotice(`Indexed ${body.filename}: ${body.ocr.processed_pages} pages and ${body.block_count} OCR lines. Verify extracted text against the original PDF.`);
+      setPdfFile(null);
+      const picker = document.getElementById("ocr-pdf-file") as HTMLInputElement | null; if (picker) picker.value = "";
+      await loadDocuments(); await openDocument(body.document_id);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Local PDF OCR failed."); }
     finally { setBusy(""); }
   }
 
@@ -190,7 +216,7 @@ export default function DocumentsPage() {
 
       {error && <p className="documents-error" role="alert">{error}</p>}
       {notice && <p className="documents-notice" role="status">{notice}</p>}
-      <p className="documents-disclaimer">Office extraction covers text and table rows; raster images can be indexed with optional local Tesseract OCR. Embedded PDF page rasterization is not yet automatic. OCR confidence is heuristic and search is lexical BM25; verify important information against the original source.</p>
+      <p className="documents-disclaimer">Office extraction covers text and table rows; raster images can be indexed with optional local Tesseract OCR. Scanned PDF pages can be rasterized and OCR-processed in bounded page batches. OCR confidence is heuristic and search is lexical BM25; verify important information against the original source.</p>
     </main>
   );
 }

@@ -144,6 +144,164 @@ async def ingest_image_with_local_ocr(
     return {"status": "indexed", **metadata}
 
 
+MAX_PDF_OCR_BYTES = 30 * 1024 * 1024
+MAX_PDF_OCR_PAGES = 20
+MAX_PDF_PAGE_COUNT = 1_000
+
+
+def _render_pdf_page_for_ocr(pdf_document: Any, page_number: int) -> bytes:
+    """Render one PDF page to a bounded JPEG without retaining page bitmaps."""
+    page = pdf_document[page_number]
+    bitmap = None
+    try:
+        width, height = page.get_size()
+        if not math.isfinite(width) or not math.isfinite(height) or width <= 0 or height <= 0:
+            raise HTTPException(status_code=422, detail="The PDF contains a page with invalid dimensions.")
+        scale = min(1.5, math.sqrt(MAX_OCR_IMAGE_PIXELS / (width * height)))
+        if not math.isfinite(scale) or scale <= 0:
+            raise HTTPException(status_code=413, detail="The PDF page exceeds the local OCR rendering limit.")
+        bitmap = page.render(scale=scale, rotation=0)
+        image = bitmap.to_pil().convert("RGB")
+        if image.width * image.height > MAX_OCR_IMAGE_PIXELS:
+            raise HTTPException(status_code=413, detail="Rendered PDF page exceeds the local OCR pixel limit.")
+        output = io.BytesIO()
+        image.save(output, format="JPEG", quality=82, optimize=True)
+        rendered = output.getvalue()
+        if not rendered or len(rendered) > MAX_OCR_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Rendered PDF page exceeds the local OCR image-size limit.")
+        return rendered
+    finally:
+        if bitmap is not None:
+            close_bitmap = getattr(bitmap, "close", None)
+            if callable(close_bitmap):
+                close_bitmap()
+        close_page = getattr(page, "close", None)
+        if callable(close_page):
+            close_page()
+
+
+@router.post("/pdf-ocr")
+async def ingest_scanned_pdf_with_local_ocr(
+    file: UploadFile = File(...),
+    language: str = Query("eng", min_length=3, max_length=40, pattern="^[A-Za-z_+]+$"),
+    start_page: int = Query(1, ge=1, le=MAX_PDF_PAGE_COUNT),
+    max_pages: int = Query(10, ge=1, le=MAX_PDF_OCR_PAGES),
+) -> dict[str, Any]:
+    """Rasterize and OCR a bounded page range from a PDF using local tools only."""
+    original_name = Path(file.filename or "document.pdf").name
+    if Path(original_name).suffix.casefold() != ".pdf":
+        await file.close()
+        raise HTTPException(status_code=415, detail="Only PDF files are supported by this OCR endpoint.")
+    raw = await file.read(MAX_PDF_OCR_BYTES + 1)
+    await file.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="The uploaded PDF is empty.")
+    if len(raw) > MAX_PDF_OCR_BYTES:
+        raise HTTPException(status_code=413, detail="The PDF exceeds the 30 MiB local OCR upload limit.")
+    if not raw.startswith(b"%PDF-"):
+        raise HTTPException(status_code=422, detail="The uploaded file is not a valid PDF.")
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(raw), strict=True)
+        if reader.is_encrypted:
+            raise HTTPException(status_code=415, detail="Password-protected PDFs are not supported by local OCR.")
+        page_count = len(reader.pages)
+        if page_count < 1:
+            raise HTTPException(status_code=422, detail="The PDF contains no pages.")
+        if page_count > MAX_PDF_PAGE_COUNT:
+            raise HTTPException(status_code=413, detail="The PDF exceeds the 1,000-page safety limit.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="The uploaded PDF could not be safely parsed.") from exc
+    if start_page > page_count:
+        raise HTTPException(status_code=422, detail="The requested start page is beyond the end of the PDF.")
+
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="PDF page rendering is unavailable. Install the optional OCR requirements.") from exc
+
+    last_page = min(page_count, start_page + max_pages - 1)
+    pdf_document = None
+    blocks: list[dict[str, Any]] = []
+    page_results = []
+    total_chars = 0
+    try:
+        pdf_document = pdfium.PdfDocument(raw)
+        for page_number in range(start_page - 1, last_page):
+            rendered = _render_pdf_page_for_ocr(pdf_document, page_number)
+            page_blocks, page_metadata = _ocr_image_blocks(rendered, language)
+            page_text = 0
+            for block in page_blocks:
+                remaining = MAX_OCR_TEXT_CHARACTERS - total_chars
+                if remaining <= 0:
+                    break
+                text = str(block.get("text", ""))[:remaining]
+                if not text:
+                    continue
+                blocks.append({
+                    "source_type": "pdf_ocr_line",
+                    "source_index": page_number + 1,
+                    "line_index": block.get("line_index"),
+                    "ocr_confidence": block.get("ocr_confidence"),
+                    "text_origin": "local_ocr_uncertain",
+                    "text": text,
+                })
+                total_chars += len(text)
+                page_text += len(text)
+            page_results.append({
+                "page_number": page_number + 1,
+                "line_count": sum(1 for block in blocks if block["source_index"] == page_number + 1),
+                "extracted_characters": page_text,
+                "mean_word_confidence": page_metadata.get("mean_word_confidence"),
+            })
+            if total_chars >= MAX_OCR_TEXT_CHARACTERS:
+                break
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="A PDF page could not be rendered for local OCR.") from exc
+    finally:
+        if pdf_document is not None:
+            close_document = getattr(pdf_document, "close", None)
+            if callable(close_document):
+                close_document()
+
+    if not blocks:
+        raise HTTPException(status_code=422, detail="No readable text was detected in the selected PDF pages.")
+    document_id = uuid.uuid4().hex
+    metadata = {
+        "document_id": document_id,
+        "filename": original_name,
+        "format": "pdf",
+        "file_size_bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "block_count": len(blocks),
+        "extracted_characters": total_chars,
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "extraction_method": "local_pdfium_tesseract_ocr",
+        "ocr": {
+            "engine": "tesseract",
+            "renderer": "pypdfium2",
+            "language": language,
+            "total_pages": page_count,
+            "start_page": start_page,
+            "processed_pages": len(page_results),
+            "pages": page_results,
+            "cloud_processing": False,
+        },
+        "limitations": [
+            "Only the selected page range is rasterized; at most 20 pages per request.",
+            "OCR text and confidence are heuristic and must be checked against the original PDF.",
+            "No cloud processing or remote OCR service is used.",
+        ],
+        "cloud_processing": False,
+    }
+    _write_document_atomically(DOCUMENTS_DIR / f"{document_id}.json", {"metadata": metadata, "blocks": blocks})
+    return {"status": "indexed", **metadata}
+
+
 def _extract_docx(raw: bytes) -> list[dict[str, Any]]:
     from docx import Document
 
@@ -321,7 +479,7 @@ async def ingest_document(file: UploadFile = File(...)) -> dict[str, Any]:
         "extraction_method": "python-docx" if extension == ".docx" else "python-pptx",
         "cloud_processing": False,
         "limitations": [
-            "Only document text and table rows are extracted; embedded images, diagrams, audio and video are not OCR-processed.",
+            "Only Office text and table rows are extracted; embedded images, diagrams, audio and video are not OCR-processed.",
             "DOCX paragraph and table order is retained by content type, not reconstructed as a unified visual page layout.",
             "PPTX extraction preserves slide and shape indices; speaker notes and embedded objects are not included.",
         ],
