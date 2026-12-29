@@ -205,6 +205,8 @@ export default function Home() {
   const [researchEvidenceComparison, setResearchEvidenceComparison] = useState<ResearchEvidenceComparison | null>(null);
   const [researchEvidenceMatrix, setResearchEvidenceMatrix] = useState<ResearchEvidenceMatrix | null>(null);
   const [busy, setBusy] = useState("");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const uploadRequestRef = useRef<XMLHttpRequest | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("Your files stay on this computer's local AI engine.");
   const [model, setModel] = useState("base");
@@ -232,6 +234,9 @@ export default function Home() {
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const next = event.target.files?.[0] || null;
     if (videoUrl) URL.revokeObjectURL(videoUrl);
+    uploadRequestRef.current?.abort();
+    uploadRequestRef.current = null;
+    setUploadProgress(0);
     setFile(next);
     setVideoUrl(next ? URL.createObjectURL(next) : "");
     setJob(null);
@@ -385,16 +390,36 @@ export default function Home() {
   }) || [];
 
   async function upload() {
-    if (!file) return;
+    if (!file || uploadRequestRef.current) return;
     setBusy("upload");
+    setUploadProgress(0);
     setError("");
+    setNotice("Uploading directly to your local AI engine. You can cancel and retry without reselecting the file.");
     try {
       const body = new FormData();
       body.append("file", file);
-      const response = await fetch(`${API}/api/v1/videos`, { method: "POST", body });
-      if (!response.ok) throw new Error(await readError(response));
-      const data = await response.json();
-      const statusResponse = await fetch(`${API}/api/v1/videos/${data.job_id}`);
+      const data = await new Promise<{job_id:string;status:string}>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        uploadRequestRef.current = request;
+        request.open("POST", "${API}/api/v1/videos");
+        request.upload.onprogress = (event) => {
+          if (event.lengthComputable) setUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        };
+        request.onload = () => {
+          let payload: Record<string, unknown> = {};
+          try { payload = JSON.parse(request.responseText) as Record<string, unknown>; } catch { /* handled below */ }
+          if (request.status >= 200 && request.status < 300 && typeof payload.job_id === "string") {
+            resolve({ job_id: payload.job_id, status: typeof payload.status === "string" ? payload.status : "uploaded" });
+          } else {
+            reject(new Error(typeof payload.detail === "string" ? payload.detail : request.statusText || "Upload failed."));
+          }
+        };
+        request.onerror = () => reject(new Error("Network error while uploading. Check that the local AI engine is running, then retry."));
+        request.onabort = () => reject(new Error("UPLOAD_CANCELLED"));
+        request.send(body);
+      });
+      setUploadProgress(100);
+      const statusResponse = await fetch("${API}/api/v1/videos/${data.job_id}");
       const status = statusResponse.ok ? await statusResponse.json() : {
         job_id: data.job_id, status: data.status, audio_extracted: false, transcribed: false,
         ocr_completed: false, keyframe_count: 0, cloud_processing: false
@@ -405,10 +430,20 @@ export default function Home() {
         : "Upload complete. Video and audio are being handled by your local engine.");
       await refreshTimeline(data.job_id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not upload the video.");
+      if (e instanceof Error && e.message === "UPLOAD_CANCELLED") {
+        setError("");
+        setNotice("Upload cancelled. Your selected file is still available; press Retry upload when ready.");
+      } else {
+        setError(e instanceof Error ? e.message : "Could not upload the video. Your selected file is still available for retry.");
+      }
     } finally {
+      uploadRequestRef.current = null;
       setBusy("");
     }
+  }
+
+  function cancelUpload() {
+    uploadRequestRef.current?.abort();
   }
 
   async function refreshStatus(jobId = job?.job_id) {
@@ -1095,7 +1130,8 @@ export default function Home() {
               <strong>{file ? file.name : "Drop your video here"}</strong>
               <span>{file ? `${(file.size / (1024 * 1024)).toFixed(1)} MB · Ready to upload` : "or click to browse · MP4, MOV, MKV, WEBM"}</span>
             </label>
-            <div className="upload-footer"><span><i /> PRIVATE LOCAL PROCESSING</span><button className="primary-button" disabled={!file || !!busy} onClick={upload}>{busy === "upload" ? "Uploading…" : "Upload lecture"} <b>↗</b></button></div>
+            <div className="upload-footer"><span><i /> PRIVATE LOCAL PROCESSING</span><div className="upload-actions"><button className="primary-button" disabled={!file || (!!busy && busy !== "upload")} onClick={upload}>{busy === "upload" ? "Uploading…" : error && file ? "Retry upload" : "Upload lecture"} <b>↗</b></button>{busy === "upload" && <button className="upload-cancel" type="button" onClick={cancelUpload}>Cancel</button>}</div></div>
+            {busy === "upload" && <div className="upload-progress" role="status" aria-live="polite"><div className="upload-progress-label"><span>Uploading to local engine</span><strong>{uploadProgress}%</strong></div><progress max={100} value={uploadProgress} aria-label="Video upload progress" /> </div>}
           </div>
           <div className="panel privacy-panel">
             <div className="privacy-symbol">⌘</div><div className="eyebrow">YOUR DATA. YOUR DEVICE.</div><h3>Learning stays<br />personal.</h3>
