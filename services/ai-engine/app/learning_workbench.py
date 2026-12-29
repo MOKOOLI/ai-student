@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/v1/workbench", tags=["learning-workbench"])
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?؟])\s+")
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
+_TTS_LOCK = threading.Lock()
 
 
 class SourceTextRequest(BaseModel):
