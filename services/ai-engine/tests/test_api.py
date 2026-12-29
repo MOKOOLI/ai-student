@@ -2901,3 +2901,100 @@ def test_library_practice_evidence_caps_aggregate_records(tmp_path, monkeypatch)
     assert skipped == 0
     assert len(evidence) == 16
     assert len({item["timestamp_seconds"] for item in evidence}) == 16
+
+
+def test_library_practice_sessions_can_be_listed_resumed_and_deleted(client):
+    session_id = "a" * 32
+    session = {
+        "session_id": session_id,
+        "stage": "awaiting_step",
+        "question": "Explain the source-supported mechanism.",
+        "hint": "Begin with the first observed step.",
+        "evidence": [{
+            "evidence_id": "P1",
+            "job_id": "b" * 32,
+            "source": "speech transcript",
+            "timestamp_seconds": 12.5,
+            "text": "A bounded source excerpt.",
+            "matched_terms": ["mechanism"],
+        }],
+        "attempts": [{
+            "learner_step": "The first intermediate step.",
+            "feedback": "This is supported by the cited excerpt.",
+            "submitted_at": "2026-12-29T00:00:00Z",
+        }],
+        "created_at": "2026-12-28T00:00:00Z",
+        "updated_at": "2026-12-29T00:00:00Z",
+    }
+    main._write_library_practice_sessions({session_id: session})
+
+    listing = client.get("/api/v1/library/practice/sessions?limit=5")
+    assert listing.status_code == 200
+    assert listing.json()["count"] == 1
+    assert listing.json()["sessions"][0]["attempt_count"] == 1
+    assert "hint" not in listing.json()["sessions"][0]
+
+    resumed = client.get(f"/api/v1/library/practice/sessions/{session_id}")
+    assert resumed.status_code == 200
+    assert resumed.json()["hint"] == session["hint"]
+    assert resumed.json()["attempts"] == session["attempts"]
+    assert resumed.json()["cloud_processing"] is False
+
+    deleted = client.delete(f"/api/v1/library/practice/sessions/{session_id}")
+    assert deleted.status_code == 200
+    assert client.get(f"/api/v1/library/practice/sessions/{session_id}").status_code == 404
+    assert client.get("/api/v1/library/practice/sessions").json()["count"] == 0
+
+
+def test_library_practice_session_recovery_rejects_invalid_ids(client):
+    assert client.get("/api/v1/library/practice/sessions/not-an-id").status_code == 400
+    assert client.delete("/api/v1/library/practice/sessions/not-an-id").status_code == 400
+
+
+def test_library_practice_session_recovery_rejects_oversized_saved_evidence(client):
+    session_id = "c" * 32
+    main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    (main.DATA_ROOT / "library_practice_sessions.json").write_text(json.dumps({
+        session_id: {
+            "session_id": session_id,
+            "stage": "awaiting_step",
+            "question": "Explain this.",
+            "hint": "Start here.",
+            "evidence": [{
+                "evidence_id": "P1",
+                "job_id": "d" * 32,
+                "source": "transcript",
+                "timestamp_seconds": 0,
+                "text": "x" * 1801,
+                "matched_terms": [],
+            }],
+            "attempts": [],
+        },
+    }), encoding="utf-8")
+    response = client.get("/api/v1/library/practice/sessions")
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Saved practice sessions are invalid."
+
+
+def test_library_practice_store_uses_unique_temporary_files(client, monkeypatch):
+    main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    session_id = "e" * 32
+    session = {
+        "session_id": session_id,
+        "stage": "awaiting_step",
+        "question": "Explain a mechanism.",
+        "hint": "Start with evidence.",
+        "evidence": [{
+            "evidence_id": "P1",
+            "job_id": "f" * 32,
+            "source": "transcript",
+            "timestamp_seconds": 1,
+            "text": "Evidence excerpt.",
+            "matched_terms": [],
+        }],
+        "attempts": [],
+    }
+    main._write_library_practice_sessions({session_id: session})
+    store = main.DATA_ROOT / "library_practice_sessions.json"
+    assert json.loads(store.read_text(encoding="utf-8"))[session_id]["question"] == session["question"]
+    assert list(main.DATA_ROOT.glob("library_practice_sessions.json.*.tmp")) == []
