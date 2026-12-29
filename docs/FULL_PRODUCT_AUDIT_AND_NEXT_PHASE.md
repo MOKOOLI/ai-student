@@ -121,3 +121,18 @@ This cannot be truthfully completed from GitHub alone. A user-side smoke test is
 **Production deployment:** blocked by Vercel free-tier API deployment rate limiting; not confirmed live.  
 **Local device validation:** pending a real Windows smoke test.  
 **Paid services:** none approved or required.
+
+
+## Implementation update — 29 December 2026
+
+The previously identified cross-lecture assessment feedback, failed-exam retry planning, learner analytics and staged source-grounded practice are present in the current mainline code. The next gap was discoverability and continuity inside the separate learning workbench, plus actual local audio output.
+
+The current integrated batch adds:
+- Workbench access to the existing source-grounded practice API, with persisted session listing, recovery and deletion.
+- Stronger nested validation and serialized unique-temp-file writes for practice session state.
+- Optional offline WAV synthesis using pyttsx3 and already-installed OS speech voices; no hosted TTS and no required dependency.
+- Workbench voice selection, chunk synthesis, browser playback and WAV download.
+- Direct loading of actual learner-wide analytics and the current capacity-aware seven-day study plan.
+- API and Playwright coverage for recovery, deletion, optional TTS, WAV cleanup, browser playback/download and live analytics loading.
+
+The implementation is being validated on a feature branch. It is not merged or deployed at this point. Actual Windows SAPI voice availability, Persian voice quality, playback behavior on the owner's device, and persistent audio-revision organization remain owner-device or future product acceptance work. The 100-task ledger intentionally does not mark the complete Problem Solver or Audio Learning modules as finished.

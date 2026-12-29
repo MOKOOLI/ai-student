@@ -4055,28 +4055,46 @@ def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
         if not isinstance(value, dict) or len(value) > 100:
             raise ValueError("Practice session store must contain at most 100 sessions.")
         for session_id, session in value.items():
+            evidence = session.get("evidence", []) if isinstance(session, dict) else []
+            attempts = session.get("attempts", []) if isinstance(session, dict) else []
             if (
-                not isinstance(session_id, str) or len(session_id) != 32
+                not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
                 or not isinstance(session, dict)
                 or session.get("session_id") != session_id
-                or not isinstance(session.get("stage"), str) or session.get("stage") not in ("awaiting_step", "solution_revealed")
+                or session.get("stage") not in ("awaiting_step", "solution_revealed")
                 or not isinstance(session.get("question"), str) or not session["question"].strip()
                 or len(session["question"]) > 2000
                 or not isinstance(session.get("hint"), str) or len(session["hint"]) > 12000
-                or not isinstance(session.get("evidence"), list)
-                or not 1 <= len(session["evidence"]) <= 16
-                or any(not isinstance(item, dict) for item in session["evidence"])
-                or not isinstance(session.get("attempts", []), list)
-                or len(session.get("attempts", [])) > 8
+                or not isinstance(evidence, list) or not 1 <= len(evidence) <= 16
+                or any(
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("evidence_id"), str)
+                    or not re.fullmatch(r"P[1-9][0-9]?", item["evidence_id"])
+                    or not isinstance(item.get("job_id"), str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", item["job_id"])
+                    or not isinstance(item.get("source"), str) or len(item["source"]) > 80
+                    or isinstance(item.get("timestamp_seconds"), bool)
+                    or not isinstance(item.get("timestamp_seconds"), (int, float))
+                    or not math.isfinite(item["timestamp_seconds"])
+                    or item["timestamp_seconds"] < 0
+                    or not isinstance(item.get("text"), str) or len(item["text"]) > 1800
+                    or not isinstance(item.get("matched_terms", []), list)
+                    or len(item.get("matched_terms", [])) > 20
+                    or any(not isinstance(term, str) or len(term) > 80 for term in item.get("matched_terms", []))
+                    for item in evidence
+                )
+                or not isinstance(attempts, list) or len(attempts) > 8
                 or any(
                     not isinstance(item, dict)
                     or not isinstance(item.get("learner_step"), str)
+                    or not item["learner_step"].strip() or len(item["learner_step"]) > 2000
                     or not isinstance(item.get("feedback"), str)
-                    for item in session.get("attempts", [])
+                    or not item["feedback"].strip() or len(item["feedback"]) > 12000
+                    for item in attempts
                 )
                 or (
                     session.get("stage") == "solution_revealed"
-                    and (not isinstance(session.get("solution"), str) or not session["solution"].strip())
+                    and (not isinstance(session.get("solution"), str) or not session["solution"].strip() or len(session["solution"]) > 12000)
                 )
             ):
                 raise ValueError("Practice session has an invalid shape or state.")
@@ -4086,7 +4104,7 @@ def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
 
 
 def _write_library_practice_sessions(sessions: dict[str, dict[str, Any]]) -> None:
-    """Persist bounded practice state atomically so interrupted writes cannot truncate it."""
+    """Persist bounded practice state with unique temporary files and atomic replacement."""
     if len(sessions) > 100:
         raise HTTPException(status_code=413, detail="Practice session store reached its 100-session limit.")
     path = DATA_ROOT / "library_practice_sessions.json"
@@ -4094,16 +4112,66 @@ def _write_library_practice_sessions(sessions: dict[str, dict[str, Any]]) -> Non
     serialized = json.dumps(sessions, ensure_ascii=False, indent=2)
     if len(serialized.encode("utf-8")) > 5 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Practice session store exceeds the 5 MiB safety limit.")
-    temporary = path.with_name(path.name + ".tmp")
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text(serialized, encoding="utf-8")
-        os.replace(temporary, path)
+        with _JSON_WRITE_LOCK:
+            temporary.write_text(serialized, encoding="utf-8")
+            os.replace(temporary, path)
     except OSError as exc:
         try:
             temporary.unlink(missing_ok=True)
         except OSError:
             pass
         raise HTTPException(status_code=500, detail="Could not safely save practice sessions.") from exc
+
+
+def _practice_session_summary(session: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "session_id": session["session_id"],
+        "question": session["question"],
+        "stage": session["stage"],
+        "attempt_count": len(session.get("attempts", [])),
+        "evidence_count": len(session.get("evidence", [])),
+        "created_at": session.get("created_at"),
+        "updated_at": session.get("updated_at"),
+    }
+
+
+@app.get("/api/v1/library/practice/sessions")
+def list_library_practice_sessions(limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
+    sessions = _read_library_practice_sessions()
+    ordered = sorted(
+        sessions.values(),
+        key=lambda item: str(item.get("updated_at", item.get("created_at", ""))),
+        reverse=True,
+    )[:limit]
+    return {
+        "sessions": [_practice_session_summary(item) for item in ordered],
+        "count": len(ordered),
+        "cloud_processing": False,
+    }
+
+
+@app.get("/api/v1/library/practice/sessions/{session_id}")
+def get_library_practice_session(session_id: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[0-9a-f]{32}", session_id):
+        raise HTTPException(status_code=400, detail="Invalid practice session ID.")
+    session = _read_library_practice_sessions().get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Practice session was not found.")
+    return {**session, "cloud_processing": False}
+
+
+@app.delete("/api/v1/library/practice/sessions/{session_id}")
+def delete_library_practice_session(session_id: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[0-9a-f]{32}", session_id):
+        raise HTTPException(status_code=400, detail="Invalid practice session ID.")
+    sessions = _read_library_practice_sessions()
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Practice session was not found.")
+    sessions.pop(session_id)
+    _write_library_practice_sessions(sessions)
+    return {"status": "deleted", "session_id": session_id, "cloud_processing": False}
 
 
 def _collect_library_practice_evidence(question: str, max_lectures: int) -> tuple[list[dict[str, Any]], int, int]:
@@ -4156,7 +4224,7 @@ def _collect_library_practice_evidence(question: str, max_lectures: int) -> tupl
                     if not isinstance(record, dict):
                         continue
                     content = str(record.get("text", "")).strip()
-                    matched = sorted({token for token in tokens if token in content.casefold()})
+                    matched = sorted({token for token in tokens if token in content.casefold()})[:20]
                     if not matched:
                         continue
                     timestamp = float(record.get("start", record.get("timestamp_seconds", 0)) or 0)

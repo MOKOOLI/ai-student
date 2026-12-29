@@ -1,6 +1,6 @@
 # AI Student
 
-**Production frontend:** [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app) — Vercel deployment READY at commit `680da105`. Local FastAPI/Ollama features still require the local engine.
+**Production frontend:** [ai-student-liart.vercel.app](https://ai-student-liart.vercel.app) — the last explicitly confirmed deployment was commit `680da105`; later main commits are not confirmed live because the Vercel free-tier deployment API was rate-limited. Local FastAPI/Ollama features still require the local engine.
 
 **AI Student** is a local-first, multimodal learning companion for a global audience. It turns lectures, recordings, documents and research material into structured, searchable knowledge and active learning workflows.
 
@@ -43,6 +43,8 @@ Python FastAPI service in `services/ai-engine`:
 - Local spaced-repetition review queue with persistent Again/Hard/Good/Easy scheduling
 - Adaptive 7-day study plan based on due reviews and recorded quiz mistakes
 - Multi-turn Personal Tutor API using keyword-ranked lecture evidence and an explicitly configured loopback-only Ollama model
+- Source-grounded staged practice with bounded local session persistence, intermediate-step feedback, gated worked explanations, session recovery and explicit deletion
+- Optional offline text-to-speech via pyttsx3 and installed operating-system voices; WAV output is generated in a temporary directory and streamed without retaining audio
 
 ### Web application
 
@@ -64,7 +66,8 @@ Next.js App Router frontend:
 - Learner-wide local Knowledge Graph API (`GET /api/v1/knowledge-graph`) that merges exact-label concepts across lectures and preserves job-level evidence provenance
 - Cross-source Research Knowledge Graph (`GET /api/v1/research-knowledge-graph`) combining lecture and PDF page-level terms with separate source provenance, exact-label matches, and source-unit-only co-mention edges
 - `GET /api/v1/study-plan/calendar.ics?days=7&minutes_per_day=30&max_jobs=50` — export the learner-wide local study plan as an RFC 5545 calendar file. Events are all-day placeholders (no timezone or start time is inferred), include estimated effort and source IDs, and remain tentative/transparent.
-- Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz errors by extracted concept; reports activity signals without claiming mastery
+- Learner-wide learning analytics API (`GET /api/v1/learning-analytics`) aggregating observed flashcard review ratings, due reviews and quiz/exam errors by extracted concept; reports activity signals without claiming mastery
+- `/workbench` connects source-grounded practice, resumable sessions, editable PowerPoint export, optional offline WAV synthesis, live learning analytics and capacity-aware review planning
 
 ## Library-wide AI Examiner API
 
@@ -134,6 +137,8 @@ py -3.11 -m venv .venv
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-ml.txt
 python -m pip install -r requirements-ocr.txt
+# Optional: install only if offline text-to-speech is wanted
+python -m pip install -r requirements-audio.txt
 python -m pip install -r requirements-dev.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
@@ -167,3 +172,8 @@ See [Product specification](docs/PRODUCT_SPEC.md), [Architecture](docs/ARCHITECT
 ## Optional local semantic retrieval
 
 The Research Library defaults to dependency-free BM25. To enable the opt-in hybrid mode, install `services/ai-engine/requirements-semantic.txt`, set `AI_STUDENT_SEMANTIC_SEARCH=true`, and request `/api/v1/research/search?mode=hybrid`. The first semantic request downloads the multilingual `intfloat/multilingual-e5-small` model; subsequent inference runs locally on CPU. If the optional package or model is unavailable, the endpoint falls back to BM25. Embeddings are cached in process memory for the current indexed corpus; no document text is sent to a hosted inference API.
+
+
+### Optional offline audio synthesis
+
+The workbench can synthesize a short WAV chunk using pyttsx3 and a voice already installed in Windows. Install the optional package with `pip install -r services/ai-engine/requirements-audio.txt` from the repository root (or `pip install -r requirements-audio.txt` inside `services/ai-engine`). No voice package is downloaded by AI Student and no cloud TTS fallback exists. Persian output requires an appropriate Persian speech voice installed in Windows. The feature is optional; the rest of the engine does not depend on pyttsx3.

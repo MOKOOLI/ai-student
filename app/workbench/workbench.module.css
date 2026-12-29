@@ -4,3 +4,32 @@
 .panel,.result{background:#fff;border:1px solid var(--line);border-radius:22px;padding:clamp(18px,3vw,32px);box-shadow:0 12px 36px #1c40520a}.panelHead{margin-bottom:22px}.panelHead>span{font-size:11px;color:var(--teal);font-weight:800;letter-spacing:.1em}.panelHead h2{font-size:24px;margin:8px 0}.panelHead p{color:var(--muted);line-height:1.8;margin:0}.field{display:flex;flex-direction:column;gap:8px;font-weight:700;font-size:13px;margin:15px 0}.field input,.field textarea,.field select{font:inherit;font-weight:400;color:var(--ink);background:#fbfdfd;border:1px solid var(--line);border-radius:11px;padding:12px 14px;outline:none;min-width:0}.field textarea{resize:vertical;line-height:1.9}.field input:focus,.field textarea:focus,.field select:focus{border-color:var(--teal);box-shadow:0 0 0 3px #087f8315}.inlineFields{display:grid;grid-template-columns:2fr 2fr 1fr;gap:12px}.metricsGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.metricsGrid .field{margin:0}.actions{display:flex;align-items:center;gap:14px;margin-top:24px}.actions button{border:0;border-radius:12px;background:var(--teal-dark);color:#fff;padding:13px 22px;font-weight:800;cursor:pointer}.actions button:disabled{opacity:.6;cursor:wait}.actions button span{margin-right:9px}.actions>span,.muted{font-size:12px;color:var(--muted)}.error{margin-top:18px;padding:12px 14px;border:1px solid #efc4c4;background:#fff6f6;color:#9c3333;border-radius:12px;line-height:1.7}
 .result{margin-top:20px}.resultHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}.resultHead h2{font-size:24px;margin:6px 0}.localTag{border:1px solid #d5ebe7;color:var(--teal-dark);background:var(--wash);border-radius:999px;padding:7px 10px;font-size:10px;font-weight:800}.notice{background:var(--wash);border-right:3px solid var(--teal);padding:12px 15px;border-radius:8px;color:#35545d;line-height:1.8;font-size:13px}.steps{display:grid;gap:10px;margin:18px 0}.step{display:flex;gap:12px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:12px}.step input{margin-top:4px;accent-color:var(--teal)}.step b,.step small{display:block}.step small{color:var(--muted);margin-top:5px;line-height:1.7}.result h3{font-size:16px}.result li{margin:7px 0;line-height:1.7}.exerciseList,.slides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}.exercise,.slide{border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}.exercise p{font-size:16px;line-height:1.9}.reveal{border:1px solid #9bcac5;border-radius:9px;background:var(--wash);color:var(--teal-dark);padding:8px 12px;font-weight:700;cursor:pointer}.answer{display:grid;gap:8px;margin-top:12px;padding:12px;background:#f8fbfb;border-radius:9px;line-height:1.7}.answer small{color:var(--muted)}.slide>span{font-size:10px;color:var(--teal);font-weight:800;letter-spacing:.06em}.slide h3{font-size:17px;line-height:1.6}.slide blockquote{margin:12px 0 0;padding:10px;border-right:2px solid #9bcac5;color:var(--muted);font-size:12px;line-height:1.8}.metric{border:1px solid var(--line);border-radius:12px;padding:15px}.metric small,.metric b{display:block}.metric small{color:var(--muted);font-size:11px}.metric b{font-size:22px;margin-top:8px}.footerNote{border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:11px}.footer{text-align:center;color:#83929d;font-size:11px;padding:30px 0 0}
 @media(max-width:760px){.page{padding:22px 16px 44px}.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs button:last-child{grid-column:span 2}.inlineFields,.metricsGrid,.exerciseList,.slides{grid-template-columns:1fr}.resultHead{align-items:flex-start;gap:10px;flex-direction:column}.actions{align-items:flex-start;flex-direction:column}}
+
+.secondaryButton{border:1px solid #a8cbc8!important;background:#f3faf9!important;color:var(--teal-dark)!important}
+.recentPractice,.savedPanel,.audioControls,.practiceEvidence{margin-top:18px;padding:16px;border:1px solid var(--line);border-radius:14px;background:#fbfdfd}
+.recentPractice>b,.savedPanel>b,.practiceEvidence>b{display:block;margin-bottom:12px}
+.recentPracticeRow{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line)}
+.recentPracticeRow>button:first-child{flex:1;min-width:0;text-align:right;border:0;background:transparent;color:var(--ink);cursor:pointer}
+.recentPracticeRow span,.recentPracticeRow small{display:block;overflow-wrap:anywhere}
+.recentPracticeRow small{color:var(--muted);margin-top:4px}
+.deleteButton{border:1px solid #e8caca;border-radius:8px;background:#fff7f7;color:#9b4444;padding:7px 10px;cursor:pointer}
+.savedConcepts{display:grid;gap:9px;margin-top:16px}
+.savedConcepts>div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:9px 0}
+.savedConcepts small,.savedPlanDays small,.savedPlanDays span{display:block;color:var(--muted);font-size:11px}
+.savedPlanDays{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.savedPlanDays>div{display:grid;gap:7px;padding:12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.audioControls{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end}
+.audioControls>.field{margin:0}
+.audioControls>button{grid-column:1/-1;justify-self:start;border:0;border-radius:10px;background:var(--teal-dark);color:white;padding:11px 18px;font-weight:800;cursor:pointer}
+.audioControls>button:disabled{opacity:.55;cursor:not-allowed}
+.audioPlayer{grid-column:1/-1;display:grid;gap:10px}
+.audioPlayer audio{width:100%}
+.audioPlayer a{color:var(--teal-dark);font-weight:700}
+.practiceEvidence{display:grid;gap:10px}
+.practiceEvidence>article,.practiceAttempt{padding:12px;border:1px solid var(--line);border-radius:10px}
+.practiceEvidence small,.practiceEvidence span{display:block;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.practiceEvidence p,.practiceAttempt p{line-height:1.8;overflow-wrap:anywhere}
+.practiceAttempt{margin-top:10px}
+.practiceAttempt>b{display:block;color:var(--teal-dark);font-size:12px}
+.practiceForm{margin-top:14px}
+@media(max-width:620px){.audioControls,.savedPlanDays{grid-template-columns:1fr}.savedConcepts>div{flex-direction:column}.recentPracticeRow{align-items:flex-start}}

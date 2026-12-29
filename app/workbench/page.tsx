@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import styles from "./workbench.module.css";
 
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -55,6 +55,51 @@ export default function WorkbenchPage() {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
+  const [practiceSession, setPracticeSession] = useState<WorkbenchResult | null>(null);
+  const [practiceStepInput, setPracticeStepInput] = useState("");
+  const [practiceBusy, setPracticeBusy] = useState("");
+  const [practiceError, setPracticeError] = useState("");
+  const [recentPractice, setRecentPractice] = useState<WorkbenchResult[]>([]);
+  const [savedActivity, setSavedActivity] = useState<WorkbenchResult | null>(null);
+  const [savedPlan, setSavedPlan] = useState<WorkbenchResult | null>(null);
+  const [savedBusy, setSavedBusy] = useState(false);
+  const [savedError, setSavedError] = useState("");
+  const [audioVoices, setAudioVoices] = useState<Array<{id:string;name:string}>>([]);
+  const [audioVoiceId, setAudioVoiceId] = useState("");
+  const [audioVoiceStatus, setAudioVoiceStatus] = useState("idle");
+  const [audioChunkIndex, setAudioChunkIndex] = useState(0);
+  const [audioUrl, setAudioUrl] = useState("");
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioError, setAudioError] = useState("");
+
+  useEffect(() => {
+    if (mode !== "audio") return;
+    let active = true;
+    setAudioVoiceStatus("loading");
+    fetch(API + "/api/v1/workbench/audio-voices")
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "صدای محلی در دسترس نیست.");
+        return body;
+      })
+      .then((body) => {
+        if (!active) return;
+        const voices = Array.isArray(body.voices) ? body.voices : [];
+        setAudioVoices(voices);
+        setAudioVoiceId(voices[0]?.id || "");
+        setAudioVoiceStatus(voices.length ? "ready" : "empty");
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setAudioVoiceStatus("unavailable");
+        setAudioError(cause instanceof Error ? cause.message : "موتور گفتار محلی در دسترس نیست.");
+      });
+    return () => { active = false; };
+  }, [mode]);
+
+  useEffect(() => () => {
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+  }, [audioUrl]);
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -62,6 +107,174 @@ export default function WorkbenchPage() {
     setError("");
     setRevealed([]);
     setCompletedSteps([]);
+    setAudioUrl("");
+    setAudioError("");
+  }
+
+  async function startGroundedPractice() {
+    if (!problem.trim()) return;
+    setPracticeBusy("start");
+    setPracticeError("");
+    setPracticeSession(null);
+    setPracticeStepInput("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: problem.trim(), max_lectures: 30 }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "تمرین مبتنی بر منابع شروع نشد.");
+      setPracticeSession(body);
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "ارتباط با موتور محلی برقرار نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function loadRecentPractice() {
+    setPracticeBusy("history");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/sessions?limit=10");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "فهرست تمرین‌ها بارگذاری نشد.");
+      setRecentPractice(Array.isArray(body.sessions) ? body.sessions : []);
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "فهرست تمرین‌ها در دسترس نیست.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function resumePractice(sessionId: string) {
+    setPracticeBusy("resume");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/sessions/" + encodeURIComponent(sessionId));
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "بازیابی تمرین ناموفق بود.");
+      setPracticeSession(body);
+      setPracticeStepInput("");
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "تمرین بازیابی نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function submitGroundedStep(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!practiceSession?.session_id || !practiceStepInput.trim()) return;
+    setPracticeBusy("step");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/step", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: practiceSession.session_id, learner_step: practiceStepInput.trim() }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "گام شما بررسی نشد.");
+      setPracticeSession((current) => current ? {
+        ...current,
+        stage: body.stage,
+        attempts: [...(current.attempts || []), { learner_step: practiceStepInput.trim(), feedback: body.feedback, submitted_at: new Date().toISOString() }],
+      } : current);
+      setPracticeStepInput("");
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "بررسی گام انجام نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function revealGroundedSolution() {
+    if (!practiceSession?.session_id || !(practiceSession.attempts || []).length) return;
+    setPracticeBusy("solution");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/solution", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: practiceSession.session_id }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "توضیح مرحله‌ای آماده نشد.");
+      setPracticeSession((current) => current ? { ...current, ...body } : body);
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "توضیح مرحله‌ای آماده نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function deletePracticeSession(sessionId: string) {
+    setPracticeBusy("delete");
+    setPracticeError("");
+    try {
+      const response = await fetch(API + "/api/v1/library/practice/sessions/" + encodeURIComponent(sessionId), { method: "DELETE" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "حذف تمرین انجام نشد.");
+      if (practiceSession?.session_id === sessionId) setPracticeSession(null);
+      await loadRecentPractice();
+    } catch (cause) {
+      setPracticeError(cause instanceof Error ? cause.message : "حذف تمرین انجام نشد.");
+    } finally {
+      setPracticeBusy("");
+    }
+  }
+
+  async function loadSavedPerformance() {
+    setSavedBusy(true);
+    setSavedError("");
+    try {
+      const [analyticsResponse, planResponse] = await Promise.all([
+        fetch(API + "/api/v1/learning-analytics?max_jobs=100&max_concepts=30"),
+        fetch(API + "/api/v1/study-plan?days=7&minutes_per_day=30&max_jobs=100"),
+      ]);
+      const [analytics, plan] = await Promise.all([
+        analyticsResponse.json().catch(() => ({})),
+        planResponse.json().catch(() => ({})),
+      ]);
+      if (!analyticsResponse.ok) throw new Error(typeof analytics.detail === "string" ? analytics.detail : "تحلیل سوابق واقعی بارگذاری نشد.");
+      if (!planResponse.ok) throw new Error(typeof plan.detail === "string" ? plan.detail : "برنامه مرور واقعی بارگذاری نشد.");
+      setSavedActivity(analytics);
+      setSavedPlan(plan);
+    } catch (cause) {
+      setSavedError(cause instanceof Error ? cause.message : "سوابق محلی در دسترس نیست.");
+    } finally {
+      setSavedBusy(false);
+    }
+  }
+
+  async function synthesizeAudioChunk() {
+    const chunk = result?.chunks?.[audioChunkIndex];
+    if (!chunk?.text) return;
+    setAudioBusy(true);
+    setAudioError("");
+    try {
+      const response = await fetch(API + "/api/v1/workbench/audio-wav", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: chunk.text, voice_id: audioVoiceId || null, rate: 170, volume: 1.0 }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(typeof body.detail === "string" ? body.detail : "تولید صوت محلی ناموفق بود.");
+      }
+      const blob = await response.blob();
+      const nextUrl = URL.createObjectURL(blob);
+      setAudioUrl(nextUrl);
+    } catch (cause) {
+      setAudioError(cause instanceof Error ? cause.message : "تولید صوت محلی انجام نشد.");
+    } finally {
+      setAudioBusy(false);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -71,6 +284,9 @@ export default function WorkbenchPage() {
     setResult(null);
     setRevealed([]);
     setCompletedSteps([]);
+    setAudioUrl("");
+    setAudioChunkIndex(0);
+    setAudioError("");
     try {
       let body: WorkbenchResult;
       if (mode === "problem") {
@@ -132,7 +348,7 @@ export default function WorkbenchPage() {
         <span className={styles.eyebrow}>AI STUDENT · LEARNING WORKBENCH</span>
         <h1>کارگاه یکپارچه یادگیری</h1>
         <p>پنج ابزار برای تمرین عمیق، بازیابی فعال، ساخت محتوای آموزشی و پایش فعالیت؛ با پردازش محلی و بدون API پولی.</p>
-        <div className={styles.privacy}><span /> محتوای این ابزارها به‌صورت پایدار ذخیره نمی‌شود · پردازش ابری غیرفعال</div>
+        <div className={styles.privacy}><span /> متن ورودی کارگاه ذخیره نمی‌شود؛ جلسه‌های تمرین فقط محلی ذخیره و قابل حذف‌اند · پردازش ابری غیرفعال</div>
       </header>
 
       <nav className={styles.tabs} aria-label="ابزارهای کارگاه یادگیری">
@@ -148,6 +364,20 @@ export default function WorkbenchPage() {
             <label className={styles.field}>صورت مسئله<textarea required minLength={8} maxLength={2000} rows={4} value={problem} onChange={(e) => setProblem(e.target.value)} placeholder="مثلاً چرا سرعت یک واکنش با افزایش دما تغییر می‌کند؟" /></label>
             <label className={styles.field}>اطلاعات و محدودیت‌های مسئله<textarea maxLength={8000} rows={3} value={context} onChange={(e) => setContext(e.target.value)} placeholder="داده‌ها، فرض‌ها، واحدها یا منابع در دسترس…" /></label>
             <label className={styles.field}>سطح یادگیرنده<select value={level} onChange={(e) => setLevel(e.target.value)}><option value="beginner">مقدماتی</option><option value="intermediate">متوسط</option><option value="advanced">پیشرفته</option></select></label>
+            <div className={styles.actions}>
+              <button type="button" onClick={startGroundedPractice} disabled={!problem.trim() || !!practiceBusy}>{practiceBusy === "start" ? "در حال جست‌وجوی منابع محلی…" : "شروع تمرین با منابع درس‌های من"}</button>
+              <button type="button" className={styles.secondaryButton} onClick={loadRecentPractice} disabled={!!practiceBusy}>{practiceBusy === "history" ? "در حال بازیابی…" : "تمرین‌های ذخیره‌شده"}</button>
+            </div>
+            {recentPractice.length > 0 && <div className={styles.recentPractice}>
+              <b>آخرین تمرین‌های ذخیره‌شده</b>
+              {recentPractice.map((item) => <div className={styles.recentPracticeRow} key={item.session_id}>
+                <button type="button" onClick={() => resumePractice(item.session_id)} disabled={!!practiceBusy}>
+                  <span>{item.question}</span><small>{item.attempt_count} گام · {item.stage === "solution_revealed" ? "توضیح نهایی دیده شده" : "در انتظار ادامه"}</small>
+                </button>
+                <button type="button" className={styles.deleteButton} aria-label="حذف تمرین ذخیره‌شده" onClick={() => deletePracticeSession(item.session_id)} disabled={!!practiceBusy}>حذف</button>
+              </div>)}
+            </div>}
+            {practiceError && <p className={styles.error} role="alert">{practiceError}</p>}
           </>}
           {sourceMode && <>
             <div className={styles.panelHead}><span>{mode === "language" ? "02 / ACTIVE RECALL" : mode === "presentation" ? "03 / PRESENTATION" : "04 / AUDIO LEARNING"}</span><h2>{mode === "language" ? "تمرین بازیابی فعال بساز" : mode === "presentation" ? "طرح اسلایدهای قابل ویرایش بساز" : "متن آموزشی شنیداری آماده کن"}</h2><p>{mode === "language" ? "تمرین‌ها مستقیماً از متن تو استخراج می‌شوند؛ پاسخ را اول خودت بازیابی کن." : mode === "presentation" ? "هر اسلاید به گزیده‌ای از متن ورودی متصل می‌ماند تا ردیابی منبع ممکن باشد." : "متن به قطعه‌های کوتاه مناسب گویندگی تقسیم می‌شود؛ تولید فایل صوتی هنوز انجام نمی‌شود."}</p></div>
@@ -172,6 +402,28 @@ export default function WorkbenchPage() {
               {numberField("پاسخ‌های درست امتحان", examCorrect, setExamCorrect)}
               {numberField("دقایق مطالعه", studyMinutes, setStudyMinutes, 1000000)}
             </div>
+            <div className={styles.actions}>
+              <button type="button" className={styles.secondaryButton} onClick={loadSavedPerformance} disabled={savedBusy}>{savedBusy ? "در حال خواندن سوابق…" : "بارگذاری سوابق واقعی یادگیری من"}</button>
+            </div>
+            {savedError && <p className={styles.error} role="alert">{savedError}</p>}
+            {savedActivity && <div className={styles.savedPanel}>
+              <b>فعالیت ثبت‌شده در کتابخانهٔ محلی</b>
+              <p className={styles.muted}>{savedActivity.processed_lecture_count} از {savedActivity.available_lecture_count} درس پردازش‌شده</p>
+              <div className={styles.metricsGrid}>
+                {Object.entries(savedActivity.summary || {}).map(([key, value]) => <div className={styles.metric} key={key}><small>{key.replaceAll("_", " ")}</small><b>{typeof value === "number" ? value.toLocaleString() : "—"}</b></div>)}
+              </div>
+              <p className={styles.notice}>این‌ها شمارش‌های واقعی مرور و آزمون ذخیره‌شده‌اند؛ امتیاز تسلط یا پیش‌بینی نمره نیستند.</p>
+              {savedActivity.concepts?.length > 0 && <div className={styles.savedConcepts}>
+                <b>مفهوم‌های دارای فعالیت یا خطا</b>
+                {savedActivity.concepts.slice(0, 8).map((concept: any) => <div key={concept.concept_id}><span>{concept.label}</span><small>{concept.review_events} مرور · {concept.incorrect_quiz_attempts + concept.incorrect_exam_attempts} پاسخ نادرست · {concept.signal.replaceAll("_", " ")}</small></div>)}
+              </div>}
+            </div>}
+            {savedPlan && <div className={styles.savedPanel}>
+              <b>برنامهٔ مرور هفت‌روزه</b>
+              <p className={styles.muted}>{savedPlan.scheduled?.due_flashcards || 0} مرور · {savedPlan.scheduled?.quiz_retries || 0} بازآزمایی · {savedPlan.scheduled?.ai_exam_retries || 0} بازبینی امتحان · {savedPlan.unscheduled?.due_flashcards || 0} مرور انجام‌نشده در ظرفیت برنامه</p>
+              <div className={styles.savedPlanDays}>{(savedPlan.days || []).map((day: any) => <div key={day.date}><b>روز {day.day_number} · {day.date}</b><small>{day.estimated_minutes}/{day.capacity_minutes} دقیقه</small>{day.tasks?.map((task: any, index: number) => <span key={index}>{task.title} · {task.item_count} مورد</span>)}</div>)}</div>
+              <p className={styles.muted}>برنامه بر اساس داده‌های فعلی و ظرفیت روزانه ساخته شده؛ پیش‌بینی عملکرد نیست.</p>
+            </div>}
           </>}
           <div className={styles.actions}><button type="submit" disabled={busy}>{busy ? "در حال پردازش محلی…" : "اجرا و مشاهده نتیجه"} <span>↗</span></button><span>بدون ارسال به سرویس خارجی</span></div>
         </form>
@@ -208,10 +460,24 @@ export default function WorkbenchPage() {
           <div className={styles.actions}><button type="button" onClick={exportPresentation} disabled={exporting}>{exporting ? "در حال ساخت فایل…" : "دریافت فایل پاورپوینت قابل ویرایش"} ↧</button><span>ساخت فایل به‌صورت محلی و بدون ذخیره دائمی</span></div>
         </>}
         {mode === "audio" && <>
-          <p className={styles.notice}>متن آماده گویندگی است؛ فایل صوتی تولید نشده است.</p>
-          <div className={styles.exerciseList}>{result.chunks?.map((chunk: any, index: number) => <article className={styles.exercise} key={chunk.chunk ?? index}>
-            <span className={styles.eyebrow}>بخش {chunk.chunk ?? index + 1}</span><p>{chunk.text ?? chunk.narration ?? JSON.stringify(chunk)}</p>
+          <p className={styles.notice}>هر قطعه را با صدای نصب‌شده روی همین رایانه به WAV تبدیل کن. هیچ سرویس آنلاین یا مدل ابری استفاده نمی‌شود؛ کیفیت و زبان به صدای محلی سیستم بستگی دارد.</p>
+          <div className={styles.exerciseList}>{result.chunks?.map((chunk: any, index: number) => <article className={styles.exercise} key={chunk.index ?? index}>
+            <span className={styles.eyebrow}>بخش {chunk.index ?? index + 1} · حدود {chunk.estimated_seconds_at_150_wpm || "—"} ثانیه</span><p>{chunk.text ?? chunk.narration ?? JSON.stringify(chunk)}</p>
           </article>)}</div>
+          <div className={styles.audioControls}>
+            <label className={styles.field}>قطعهٔ موردنظر<select value={audioChunkIndex} onChange={(event) => { setAudioChunkIndex(Number(event.target.value)); setAudioUrl(""); }}>
+              {(result.chunks || []).map((chunk: any, index: number) => <option key={chunk.index ?? index} value={index}>بخش {chunk.index ?? index + 1}</option>)}
+            </select></label>
+            <label className={styles.field}>صدای نصب‌شده روی سیستم<select value={audioVoiceId} onChange={(event) => setAudioVoiceId(event.target.value)} disabled={audioVoiceStatus !== "ready"}>
+              {audioVoices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
+            </select></label>
+            <button type="button" onClick={synthesizeAudioChunk} disabled={audioBusy || audioVoiceStatus !== "ready" || !result.chunks?.[audioChunkIndex]?.text}>{audioBusy ? "در حال تولید صوت محلی…" : "تولید فایل صوتی WAV"}</button>
+            {audioVoiceStatus === "loading" && <small>در حال شناسایی صداهای نصب‌شده…</small>}
+            {audioVoiceStatus === "unavailable" && <small>برای فعال‌سازی، بستهٔ اختیاری requirements-audio.txt را نصب کن.</small>}
+            {audioVoiceStatus === "empty" && <small>هیچ صدای سازگار نصب‌شده‌ای پیدا نشد؛ یک صدای گفتار را در تنظیمات سیستم‌عامل نصب کن.</small>}
+            {audioError && <p className={styles.error} role="alert">{audioError}</p>}
+            {audioUrl && <div className={styles.audioPlayer}><audio controls src={audioUrl}>مرورگر شما پخش صوت را پشتیبانی نمی‌کند.</audio><a href={audioUrl} download={"ai-student-audio-part-" + (audioChunkIndex + 1) + ".wav"}>دانلود فایل صوتی WAV</a></div>}
+          </div>
         </>}
         {mode === "performance" && <>
           <div className={styles.metricsGrid}>
@@ -220,6 +486,23 @@ export default function WorkbenchPage() {
           <p className={styles.notice}>{result.interpretation || "این گزارش توصیفی است و به‌تنهایی میزان تسلط علمی را تعیین نمی‌کند."}</p>
         </>}
         <p className={styles.footerNote}>روش تولید: {result.generation_method || result.format || "deterministic_activity_summary"} · داده‌های ورودی در این endpoint ذخیره نمی‌شوند.</p>
+      </section>}
+      {mode === "problem" && practiceSession && <section className={styles.result} aria-live="polite">
+        <div className={styles.resultHead}><div><span className={styles.eyebrow}>SOURCE-GROUNDED LOCAL TUTOR</span><h2>تمرین مرحله‌ای از کتابخانهٔ درس‌ها</h2></div><span className={styles.localTag}>OLLAMA · LOCAL</span></div>
+        <p><b>مسئله:</b> {practiceSession.question}</p>
+        <div className={styles.notice}><b>راهنمای آغاز:</b> {practiceSession.hint}</div>
+        <div className={styles.practiceEvidence}><b>شواهدی که موتور انتخاب کرده است</b>
+          {(practiceSession.evidence || []).map((item: any) => <article key={item.evidence_id}><small>{item.evidence_id} · درس {String(item.job_id).slice(0, 8)} · {Math.floor(item.timestamp_seconds || 0)} ثانیه · {item.source}</small><p>{item.text}</p><span>واژه‌های منطبق: {(item.matched_terms || []).join("، ") || "—"}</span></article>)}
+        </div>
+        {(practiceSession.attempts || []).map((attempt: any, index: number) => <article className={styles.practiceAttempt} key={index}><b>گام تو · {index + 1}</b><p>{attempt.learner_step}</p><b>بازخورد مربی محلی</b><p>{attempt.feedback}</p></article>)}
+        {practiceSession.solution ? <div className={styles.notice}><b>توضیح مرحله‌ای:</b><p>{practiceSession.solution}</p></div> : <form onSubmit={submitGroundedStep} className={styles.practiceForm}>
+          <label className={styles.field}>گام بعدی استدلالت را بنویس<textarea value={practiceStepInput} onChange={(event) => setPracticeStepInput(event.target.value)} minLength={1} maxLength={2000} rows={3} placeholder="با اتکا به شواهد بالا، گام میانی خودت را توضیح بده…" /></label>
+          <div className={styles.actions}><button type="submit" disabled={!practiceStepInput.trim() || !!practiceBusy || (practiceSession.attempts || []).length >= 8}>{practiceBusy === "step" ? "در حال بررسی گام…" : "ثبت و دریافت بازخورد"}</button><button type="button" className={styles.secondaryButton} onClick={revealGroundedSolution} disabled={!(practiceSession.attempts || []).length || !!practiceBusy}>{practiceBusy === "solution" ? "در حال آماده‌سازی…" : "نمایش توضیح کامل"}</button></div>
+          <small>توضیح کامل فقط پس از ثبت حداقل یک گام در دسترس است؛ حداکثر ۸ گام برای هر جلسه.</small>
+        </form>}
+        {practiceError && <p className={styles.error} role="alert">{practiceError}</p>}
+        <div className={styles.actions}><button type="button" className={styles.secondaryButton} onClick={() => deletePracticeSession(practiceSession.session_id)} disabled={!!practiceBusy}>حذف این جلسه از حافظهٔ محلی</button></div>
+        <p className={styles.footerNote}>جلسه روی دستگاه ذخیره می‌شود تا پس از بستن صفحه قابل بازیابی باشد. پاسخ‌ها فقط با شواهد بازیابی‌شده از درس‌های محلی ساخته می‌شوند؛ صحت علمی مستقل تضمین نمی‌شود.</p>
       </section>}
       <footer className={styles.footer}>AI Student · یادگیری عمیق، بازیابی فعال و پردازش محلی</footer>
     </main>

@@ -1,4 +1,11 @@
 from io import BytesIO
+import sys
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from app.learning_workbench import AudioSynthesisRequest
 
 from fastapi.testclient import TestClient
 from pptx import Presentation
@@ -119,6 +126,8 @@ def test_workbench_endpoints_are_registered():
         "/api/v1/workbench/presentation-outline",
         "/api/v1/workbench/audio-script",
         "/api/v1/workbench/performance",
+        "/api/v1/workbench/audio-voices",
+        "/api/v1/workbench/audio-wav",
     }.issubset(paths)
 
 
@@ -146,3 +155,123 @@ def test_presentation_export_returns_an_editable_powerpoint_file():
     assert "Source excerpt:" in " ".join(
         shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame
     )
+
+
+def _valid_test_wav():
+    payload = b"\x00\x00\x00\x00"
+    fmt = b"fmt " + (16).to_bytes(4, "little") + (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + (8000).to_bytes(4, "little") + (16000).to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+    data = b"data" + len(payload).to_bytes(4, "little") + payload
+    body = b"WAVE" + fmt + data
+    return b"RIFF" + len(body).to_bytes(4, "little") + body
+
+
+class _FakeSpeechEngine:
+    def __init__(self):
+        self.properties = {}
+        self.output_path = None
+
+    def getProperty(self, name):
+        if name == "voices":
+            return [SimpleNamespace(id="local-voice-1", name="Offline Test Voice")]
+        return self.properties.get(name)
+
+    def setProperty(self, name, value):
+        self.properties[name] = value
+
+    def save_to_file(self, text, path):
+        assert text.strip()
+        self.output_path = path
+
+    def runAndWait(self):
+        with open(self.output_path, "wb") as audio_file:
+            audio_file.write(_valid_test_wav())
+
+    def stop(self):
+        pass
+
+
+def test_local_audio_voices_are_listed_without_cloud_processing(monkeypatch):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    response = client.get("/api/v1/workbench/audio-voices")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["voices"] == [{"id": "local-voice-1", "name": "Offline Test Voice"}]
+    assert body["cloud_processing"] is False
+
+
+def test_local_audio_synthesis_returns_wav_and_cleans_temporary_file(monkeypatch, tmp_path):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    response = client.post("/api/v1/workbench/audio-wav", json={
+        "text": "This is a short offline speech synthesis test.",
+        "voice_id": "local-voice-1",
+        "rate": 180,
+        "volume": 0.8,
+    })
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.headers["cache-control"] == "no-store, max-age=0"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert 'filename="ai-student-audio.wav"' in response.headers["content-disposition"]
+    assert response.content[:4] == b"RIFF"
+    assert response.content[8:12] == b"WAVE"
+    assert list(tmp_path.iterdir()) == []
+    assert engine.properties["rate"] == 180
+    assert engine.properties["volume"] == 0.8
+
+
+def test_local_audio_synthesis_rejects_unknown_voice(monkeypatch):
+    engine = _FakeSpeechEngine()
+    monkeypatch.setitem(sys.modules, "pyttsx3", SimpleNamespace(init=lambda: engine))
+    response = client.post("/api/v1/workbench/audio-wav", json={
+        "text": "This is a short offline speech synthesis test.",
+        "voice_id": "not-installed",
+    })
+    assert response.status_code == 422
+
+
+def test_local_audio_synthesis_reports_optional_dependency(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyttsx3", None)
+    response = client.get("/api/v1/workbench/audio-voices")
+    assert response.status_code == 503
+    assert "requirements-audio.txt" in response.json()["detail"]
+
+
+def test_local_audio_synthesis_rejects_oversized_text():
+    response = client.post("/api/v1/workbench/audio-wav", json={"text": "x" * 6001})
+    assert response.status_code == 422
+
+
+def test_audio_script_chunks_never_exceed_local_tts_character_limit():
+    response = client.post("/api/v1/workbench/audio-script", json={
+        "title": "Long source",
+        "text": "A" * 7000,
+        "max_chunks": 2,
+    })
+    assert response.status_code == 200
+    chunks = response.json()["chunks"]
+    assert len(chunks) == 2
+    assert all(0 < len(chunk["text"]) <= 6000 for chunk in chunks)
+    assert "".join(chunk["text"] for chunk in chunks) == "A" * 7000
+
+
+def test_audio_script_rejects_chunk_limit_that_would_drop_source_content():
+    response = client.post("/api/v1/workbench/audio-script", json={
+        "title": "Long source",
+        "text": "A" * 13000,
+        "max_chunks": 2,
+    })
+    assert response.status_code == 422
+    assert "needs at least 3 audio chunks" in response.json()["detail"]
+
+
+def test_local_audio_synthesis_rejects_blank_text_and_non_finite_volume():
+    blank = client.post("/api/v1/workbench/audio-wav", json={"text": "   "})
+    assert blank.status_code == 422
+    with pytest.raises(ValidationError):
+        AudioSynthesisRequest(
+            text="This is a short offline speech synthesis test.",
+            volume=float("nan"),
+        )

@@ -6,18 +6,22 @@ answers, language proficiency, psychometric validity, or mastery.
 from __future__ import annotations
 
 import re
+import tempfile
+import threading
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pptx import Presentation
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["learning-workbench"])
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?؟])\s+")
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
+_TTS_LOCK = threading.Lock()
 
 
 class SourceTextRequest(BaseModel):
@@ -45,6 +49,12 @@ class PresentationRequest(SourceTextRequest):
 class AudioScriptRequest(SourceTextRequest):
     max_chunks: int = Field(default=8, ge=2, le=20)
 
+
+class AudioSynthesisRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=6_000)
+    voice_id: str | None = Field(default=None, max_length=512)
+    rate: int = Field(default=170, ge=100, le=250)
+    volume: FiniteFloat = Field(default=1.0, ge=0.1, le=1.0)
 
 class PerformanceRequest(BaseModel):
     reviews_due: int = Field(default=0, ge=0, le=100_000)
@@ -204,23 +214,147 @@ def export_presentation_pptx(payload: PresentationRequest) -> StreamingResponse:
         headers=headers,
     )
 
+def _create_tts_engine() -> Any:
+    try:
+        import pyttsx3
+    except ImportError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=503,
+            detail="Offline text-to-speech is optional. Install services/ai-engine/requirements-audio.txt and verify a local Windows speech voice.",
+        ) from exc
+    try:
+        return pyttsx3.init()
+    except Exception as exc:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=503,
+            detail="The local speech engine could not start. Verify that Windows has an installed speech voice.",
+        ) from exc
+
+
+def _list_tts_voices(engine: Any) -> list[dict[str, str]]:
+    voices = []
+    for voice in engine.getProperty("voices") or []:
+        voice_id = str(getattr(voice, "id", "") or "")
+        name = str(getattr(voice, "name", "") or voice_id)
+        if voice_id and len(voice_id) <= 512:
+            voices.append({"id": voice_id, "name": name[:120]})
+    return voices[:100]
+
+
+@router.get("/audio-voices")
+def list_local_audio_voices() -> dict[str, Any]:
+    """List installed OS speech voices without contacting a remote service."""
+    with _TTS_LOCK:
+        engine = _create_tts_engine()
+        try:
+            voices = _list_tts_voices(engine)
+            return {
+                "voices": voices,
+                "voice_count": len(voices),
+                "default_voice_available": bool(voices),
+                "engine": "pyttsx3_local",
+                "cloud_processing": False,
+                "limitation": "Voice availability and language quality depend on speech voices installed on this computer.",
+            }
+        finally:
+            try:
+                engine.stop()
+            except Exception:
+                pass
+
+
+@router.post("/audio-wav")
+def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
+    """Synthesize a short WAV clip using only an installed operating-system voice."""
+    from fastapi import HTTPException
+
+    if not payload.text.strip():
+        raise HTTPException(status_code=422, detail="Audio text cannot be blank.")
+
+    with _TTS_LOCK:
+        engine = _create_tts_engine()
+        try:
+            voices = _list_tts_voices(engine)
+            if payload.voice_id and payload.voice_id not in {voice["id"] for voice in voices}:
+                raise HTTPException(status_code=422, detail="The selected voice is not installed on this computer.")
+            if payload.voice_id:
+                engine.setProperty("voice", payload.voice_id)
+            engine.setProperty("rate", payload.rate)
+            engine.setProperty("volume", payload.volume)
+            with tempfile.TemporaryDirectory(prefix="ai-student-tts-") as temporary_dir:
+                output_path = Path(temporary_dir) / "speech.wav"
+                try:
+                    engine.save_to_file(payload.text, str(output_path))
+                    engine.runAndWait()
+                except Exception as exc:
+                    raise HTTPException(status_code=503, detail="The local speech engine failed while creating audio.") from exc
+                if not output_path.is_file():
+                    raise HTTPException(status_code=502, detail="The local speech engine did not create an audio file.")
+                size = output_path.stat().st_size
+                if size < 44:
+                    raise HTTPException(status_code=502, detail="The local speech engine returned an empty WAV file.")
+                if size > 25 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="The generated audio exceeds the 25 MiB response limit.")
+                audio = output_path.read_bytes()
+                if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+                    raise HTTPException(status_code=502, detail="The local speech engine returned an invalid WAV file.")
+        finally:
+            try:
+                engine.stop()
+            except Exception:
+                pass
+
+    return StreamingResponse(
+        BytesIO(audio),
+        media_type="audio/wav",
+        headers={
+            "Content-Disposition": 'attachment; filename="ai-student-audio.wav"',
+            "Cache-Control": "no-store, max-age=0",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
 @router.post("/audio-script")
 def create_audio_script(payload: AudioScriptRequest) -> dict[str, Any]:
     """Create a listenable, segmented narration script from supplied material."""
-    sentences = _sentences(payload.text)
+    sentences = [part.strip() for part in _SENTENCE_SPLIT.split(payload.text.strip()) if part.strip()]
     if not sentences:
         sentences = [payload.text.strip()]
-    chunks: list[list[str]] = [[]]
+    fragments: list[str] = []
     for sentence in sentences:
-        if len(" ".join(chunks[-1])) + len(sentence) > 900 and len(chunks) < payload.max_chunks:
-            chunks.append([])
-        chunks[-1].append(sentence)
-    chunks = [chunk for chunk in chunks if chunk]
+        remaining = sentence.strip()
+        while len(remaining) > 6000:
+            split_at = remaining.rfind(" ", 0, 6000)
+            split_at = split_at if split_at >= 3000 else 6000
+            fragments.append(remaining[:split_at].strip())
+            remaining = remaining[split_at:].strip()
+        if remaining:
+            fragments.append(remaining)
+    chunks: list[str] = []
+    current = ""
+    for fragment in fragments:
+        candidate = (current + " " + fragment).strip()
+        if current and len(candidate) > 6000:
+            chunks.append(current)
+            current = fragment
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    if len(chunks) > payload.max_chunks:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=422,
+            detail=f"This passage needs at least {len(chunks)} audio chunks. Increase the chunk limit or shorten the source text.",
+        )
     return {
         "title": payload.title,
         "format": "tts_ready_text",
         "chunks": [
-            {"index": index, "heading": f"Part {index}", "text": " ".join(chunk), "estimated_seconds_at_150_wpm": max(1, round(len(_words(" ".join(chunk))) / 2.5))}
+            {"index": index, "heading": f"Part {index}", "text": chunk, "estimated_seconds_at_150_wpm": max(1, round(len(_words(chunk)) / 2.5))}
             for index, chunk in enumerate(chunks, start=1)
         ],
         "intro": f"Welcome to {payload.title}. Listen for the main ideas, then pause and recall them.",
