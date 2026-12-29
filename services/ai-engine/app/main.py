@@ -698,11 +698,12 @@ def _backup_archive_stream(inventory: list[tuple[Path, str, int]]):
         manifest_files: list[dict[str, Any]] = []
         with zipfile.ZipFile(archive_path, mode="w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
             for source, archive_name, expected_size in inventory:
-                if source.is_symlink() or not source.resolve().is_relative_to(DATA_ROOT.resolve()):
+                resolved_source = source.resolve()
+                if source.is_symlink() or not resolved_source.is_relative_to(DATA_ROOT.resolve()):
                     raise RuntimeError("A local data path changed while the backup was being created.")
                 digest = hashlib.sha256()
                 written = 0
-                with source.open("rb") as input_file, archive.open(archive_name, "w") as output_file:
+                with resolved_source.open("rb") as input_file, archive.open(archive_name, "w") as output_file:
                     while True:
                         chunk = input_file.read(1024 * 1024)
                         if not chunk:
