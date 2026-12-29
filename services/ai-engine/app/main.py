@@ -4080,7 +4080,7 @@ def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
                     or not isinstance(item.get("text"), str) or len(item["text"]) > 1800
                     or not isinstance(item.get("matched_terms", []), list)
                     or len(item.get("matched_terms", [])) > 20
-                    or any(not isinstance(term, str) or len(term) > 80 for term in item["matched_terms"])
+                    or any(not isinstance(term, str) or len(term) > 80 for term in item.get("matched_terms", []))
                     for item in evidence
                 )
                 or not isinstance(attempts, list) or len(attempts) > 8
