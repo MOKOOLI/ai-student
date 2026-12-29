@@ -59,7 +59,6 @@ def test_presentation_outline_keeps_source_excerpts():
     assert any(slide["source_excerpt"] for slide in body["slides"])
 
 
-
 def test_presentation_outline_respects_minimum_slide_limit_and_keeps_conclusion():
     response = client.post("/api/v1/workbench/presentation-outline", json={
         "title": "Short deck",
@@ -71,6 +70,7 @@ def test_presentation_outline_respects_minimum_slide_limit_and_keeps_conclusion(
     assert body["slide_count"] == 3
     assert len(body["slides"]) == 3
     assert body["slides"][-1]["kind"] == "conclusion"
+
 
 def test_audio_script_is_segmented_and_does_not_claim_audio_created():
     response = client.post("/api/v1/workbench/audio-script", json={
@@ -107,7 +107,9 @@ def test_performance_rejects_impossible_correct_counts():
 
 
 def test_workbench_endpoints_are_registered():
-    paths = {route.path for route in app.routes}
+    # Inspect the generated OpenAPI schema instead of app.routes: recent
+    # FastAPI versions may include lazy router wrappers without a .path.
+    paths = set(app.openapi()["paths"])
     assert {
         "/api/v1/workbench/problem-solver",
         "/api/v1/workbench/language-coach",
