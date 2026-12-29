@@ -33,6 +33,7 @@ RESEARCH_DIR = DATA_ROOT / "research"
 MAX_RESEARCH_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
 MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
 MAX_STORED_RESEARCH_BYTES = 8 * 1024 * 1024
+MAX_STORED_VIDEO_ARTIFACT_BYTES = 5 * 1024 * 1024
 MAX_RESEARCH_INDEX_DOCUMENTS = 200
 MAX_RESEARCH_INDEX_CHARACTERS = 20_000_000
 MAX_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
@@ -3924,10 +3925,12 @@ def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 
 def _read_bounded_json_file(
     path: Path,
     *,
-    max_bytes: int = 5 * 1024 * 1024,
+    max_bytes: int | None = None,
     error_detail: str = "Stored local artifact is invalid.",
 ) -> dict[str, Any]:
     """Read a bounded JSON object without trusting files in the local data directory."""
+    if max_bytes is None:
+        max_bytes = MAX_STORED_VIDEO_ARTIFACT_BYTES
     try:
         if path.stat().st_size > max_bytes:
             raise HTTPException(status_code=500, detail=f"{error_detail} File exceeds the safety limit.")
