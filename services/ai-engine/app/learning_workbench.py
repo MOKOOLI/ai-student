@@ -312,7 +312,7 @@ def synthesize_local_audio(payload: AudioSynthesisRequest) -> StreamingResponse:
 @router.post("/audio-script")
 def create_audio_script(payload: AudioScriptRequest) -> dict[str, Any]:
     """Create a listenable, segmented narration script from supplied material."""
-    sentences = _sentences(payload.text)
+    sentences = [part.strip() for part in _SENTENCE_SPLIT.split(payload.text.strip()) if part.strip()]
     if not sentences:
         sentences = [payload.text.strip()]
     fragments: list[str] = []
