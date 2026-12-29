@@ -293,7 +293,7 @@ test("workbench resumes and deletes source-grounded practice sessions", async ({
   await page.getByLabel("صورت مسئله").fill(session.question);
   await page.getByRole("button", { name: "شروع تمرین با منابع درس‌های من" }).click();
   await expect(page.getByText(session.hint)).toBeVisible();
-  await expect(page.getByText(/Mitochondria generate ATP/)).toBeVisible();
+  await expect(page.getByText("Mitochondria generate ATP during cellular respiration.", { exact: true })).toBeVisible();
   await page.getByLabel("گام بعدی استدلالت را بنویس").fill("Mitochondria convert energy into ATP.");
   await page.getByRole("button", { name: "ثبت و دریافت بازخورد" }).click();
   await expect(page.getByText("This is supported by the cited lecture excerpt.")).toBeVisible();
