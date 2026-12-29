@@ -211,7 +211,7 @@ test("learning workbench exposes all five local learning tools", async ({ page }
   await expect(page.getByRole("button", { name: /مربی زبان/ })).toBeVisible();
   await page.getByLabel("صورت مسئله").fill("Explain why a reaction changes with temperature.");
   await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
-  await expect(page.getByText("۱. Restate")).toBeVisible();
+  await expect(page.getByText("1. Restate")).toBeVisible();
   await page.getByRole("button", { name: /مربی زبان/ }).click();
   await expect(page.getByRole("heading", { name: "تمرین بازیابی فعال بساز" })).toBeVisible();
   await page.getByRole("button", { name: /طرح ارائه/ }).click();
