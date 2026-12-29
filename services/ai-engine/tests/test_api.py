@@ -2691,3 +2691,49 @@ def test_library_exam_rejects_unknown_evidence_and_invalid_limits(client, monkey
     assert client.post("/api/v1/library/exam", json={"question_count": 1}).status_code == 502
     assert client.post("/api/v1/library/exam", json={"question_count": 1, "max_lectures": 1}).status_code == 422
     assert client.post("/api/v1/library/exam", json={"question_count": 11}).status_code == 422
+
+
+def test_research_document_loader_rejects_oversized_saved_json(client, tmp_path, monkeypatch):
+    document_id = "f" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True)
+    path = directory / "document.json"
+    path.write_text(json.dumps({"metadata": {"document_id": document_id}, "pages": []}) + (" " * 64), encoding="utf-8")
+    monkeypatch.setattr(main, "MAX_STORED_RESEARCH_BYTES", 32)
+    response = client.get(f"/api/v1/research/documents/{document_id}")
+    assert response.status_code == 500
+
+
+def test_research_document_loader_rejects_invalid_page_shapes(client):
+    document_id = "e" * 32
+    directory = main.RESEARCH_DIR / document_id
+    directory.mkdir(parents=True)
+    (directory / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": document_id},
+        "pages": [{"page_number": 1, "text": ["not", "text"]}],
+        "sections": [],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/research/documents/{document_id}")
+    assert response.status_code == 500
+
+
+def test_research_library_search_skips_corrupt_pdf_documents(client, tmp_path, monkeypatch):
+    research_root = tmp_path / "research"
+    research_root.mkdir()
+    bad = research_root / ("a" * 32)
+    bad.mkdir()
+    (bad / "document.json").write_text("{broken", encoding="utf-8")
+    valid_id = "b" * 32
+    valid = research_root / valid_id
+    valid.mkdir()
+    (valid / "document.json").write_text(json.dumps({
+        "metadata": {"document_id": valid_id, "filename": "valid.pdf"},
+        "pages": [{"page_number": 1, "text": "Mitochondrial respiration and oxidative phosphorylation."}],
+        "sections": [],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "RESEARCH_DIR", research_root)
+    monkeypatch.setattr(main, "DOCUMENTS_DIR", tmp_path / "empty-office")
+    response = client.get("/api/v1/research/search?q=mitochondrial")
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert response.json()["results"][0]["filename"] == "valid.pdf"
