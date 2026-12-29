@@ -85,6 +85,14 @@ Next.js App Router frontend:
 - Default upload limit: 30 MB; expanded Office archive limit: 100 MB; extracted text limit: 2,000,000 characters. Configure with `AI_STUDENT_MAX_DOCUMENT_MB`.
 - Embedded images, diagrams, speaker notes and media are not extracted; BM25 ranks lexical term overlap but does not provide semantic retrieval.
 
+### Office archive and local-index safety
+
+- Office ZIP containers are rejected when they exceed 5,000 entries, 100 MB expanded size, contain encrypted entries, or exceed the configured per-entry expansion-ratio guard (1,000:1).
+- Extracted Office JSON is capped at 8 MB and written with unique same-directory temporary files plus atomic replacement. A failed oversized write leaves the previous file intact.
+- Listing and lexical search inspect at most 500 indexed Office documents per request and cap aggregate indexed text at 20 million characters. Corrupt or oversized stored documents are skipped in list/search and reported as invalid when fetched directly.
+- These are local resource-safety limits, not a multi-process database. The engine's documented single-process concurrency boundary still applies.
+
+
 ## Research PDF API
 
 ### Research Library interface
@@ -102,6 +110,7 @@ Next.js App Router frontend:
 - `GET /api/v1/research/evidence-compare?document_ids=id1,id2` — align extracted evidence snippets by field across 2–10 PDFs, preserving filename, section and page provenance; does not pool effects, rank studies or synthesize scientific conclusions.
 - `GET /api/v1/research-knowledge-graph?max_jobs=20&max_documents=30&max_concepts=80` — merge exact-label terms across lecture segments, indexed PDF pages and local DOCX/PPTX blocks. Provenance includes lecture timestamps, PDF filename/page/section, DOCX paragraph/table row and PPTX slide/shape/table row. Office co-mention edges are scoped to one extracted block; heuristic term extraction only.
 - Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
+- Stored PDF JSON is capped at 8 MB and validated before retrieval; research listing/search inspect at most 200 PDF records and cap combined indexed text at 20 million characters. Corrupt or oversized records are skipped by list/search and rejected on direct retrieval.
 - Common standalone headings (Abstract, Introduction, Methods, Results, Discussion, Conclusion, Limitations and References) are detected heuristically. This can miss nonstandard layouts and is not a validated document parser.
 - Research-library retrieval uses local BM25 lexical ranking, not semantic embeddings; related concepts without shared words may not match. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
 ## Local data and concurrency boundary
