@@ -147,3 +147,42 @@ test("workspace has no horizontal overflow at common mobile and tablet widths", 
     ).toBeLessThanOrEqual(diagnostics.viewport);
   }
 });
+
+
+test("video upload can be cancelled and retried without selecting the file again", async ({ page }) => {
+  let uploadCalls = 0;
+  await page.route("**/api/v1/videos", async (route) => {
+    uploadCalls += 1;
+    if (uploadCalls === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      try {
+        await route.fulfill({ json: { job_id: "c".repeat(32), status: "uploaded" } });
+      } catch {
+        // The first request is expected to be aborted by the learner.
+      }
+      return;
+    }
+    await route.fulfill({ json: { job_id: "d".repeat(32), status: "uploaded" } });
+  });
+  await page.route("**/api/v1/videos/" + "d".repeat(32), (route) => route.fulfill({
+    json: { job_id: "d".repeat(32), status: "uploaded", audio_extracted: false, transcribed: false, ocr_completed: false, keyframe_count: 0, cloud_processing: false },
+  }));
+  await page.route("**/api/v1/videos/" + "d".repeat(32) + "/timeline", (route) => route.fulfill({ json: { timeline: [] } }));
+
+  await page.goto("/");
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "retry-lecture.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("retry-test-video-content"),
+  });
+
+  await page.getByRole("button", { name: /Upload lecture/i }).click();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText(/Upload cancelled/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Retry upload/i })).toBeEnabled();
+
+  await page.getByRole("button", { name: /Retry upload/i }).click();
+  await expect(page.getByText(/Upload complete/i)).toBeVisible();
+  expect(uploadCalls).toBe(2);
+});
