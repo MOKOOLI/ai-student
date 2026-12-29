@@ -173,3 +173,91 @@ def test_document_search_returns_empty_for_nonmatching_query(tmp_path, monkeypat
     response = TestClient(main.app).get("/api/v1/documents/search?q=quantum%20gravity")
     assert response.status_code == 200
     assert response.json()["results"] == []
+
+
+def test_document_ingestion_writes_atomic_json_and_cleans_temporary_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    monkeypatch.setattr(
+        document_ingestion,
+        "_extract_docx",
+        lambda raw: [{"source_type": "paragraph", "source_index": 1, "text": "Atomic persistence test"}],
+    )
+    client = TestClient(main.app)
+    response = client.post(
+        "/api/v1/documents",
+        files={"file": ("safe.docx", _office_container(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert response.status_code == 200
+    files = list((tmp_path / "documents").glob("*.json"))
+    assert len(files) == 1
+    assert json.loads(files[0].read_text(encoding="utf-8"))["blocks"][0]["text"] == "Atomic persistence test"
+    assert list((tmp_path / "documents").glob("*.tmp")) == []
+
+
+def test_document_ingestion_rejects_too_many_zip_entries(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 1)
+    response = TestClient(main.app).post(
+        "/api/v1/documents",
+        files={"file": ("too-many.docx", _office_container(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert response.status_code == 413
+
+
+def test_document_ingestion_rejects_oversized_stored_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    monkeypatch.setattr(document_ingestion, "MAX_STORED_DOCUMENT_BYTES", 32)
+    path = tmp_path / "documents" / ("a" * 32 + ".json")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"metadata": {}, "blocks": []}) + (" " * 64), encoding="utf-8")
+    response = TestClient(main.app).get(f"/api/v1/documents/{'a' * 32}")
+    assert response.status_code == 500
+
+
+def test_document_ingestion_rejects_invalid_stored_structure(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    path = tmp_path / "documents" / ("b" * 32 + ".json")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"metadata": [], "blocks": "not-a-list"}), encoding="utf-8")
+    response = TestClient(main.app).get(f"/api/v1/documents/{'b' * 32}")
+    assert response.status_code == 500
+
+
+def test_document_ingestion_list_and_search_skip_corrupt_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(document_ingestion, "DOCUMENTS_DIR", tmp_path / "documents")
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    (directory / ("c" * 32 + ".json")).write_text("{broken", encoding="utf-8")
+    (directory / ("d" * 32 + ".json")).write_text(json.dumps({
+        "metadata": {"document_id": "d" * 32, "filename": "valid.docx", "format": "docx"},
+        "blocks": [{"source_type": "paragraph", "source_index": 1, "text": "Local-first learning retrieval"}],
+    }), encoding="utf-8")
+    client = TestClient(main.app)
+    listed = client.get("/api/v1/documents")
+    searched = client.get("/api/v1/documents/search?q=learning")
+    assert listed.status_code == 200
+    assert listed.json()["count"] == 1
+    assert searched.status_code == 200
+    assert searched.json()["results"][0]["filename"] == "valid.docx"
+
+
+def test_document_ingestion_atomic_writer_preserves_previous_file_on_size_limit(tmp_path, monkeypatch):
+    path = tmp_path / "document.json"
+    path.write_text('{"valid": true}', encoding="utf-8")
+    monkeypatch.setattr(document_ingestion, "MAX_STORED_DOCUMENT_BYTES", 8)
+    from fastapi import HTTPException
+    import pytest
+    with pytest.raises(HTTPException) as exc:
+        document_ingestion._write_document_atomically(path, {"blocks": ["too large"]})
+    assert exc.value.status_code == 413
+    assert json.loads(path.read_text(encoding="utf-8")) == {"valid": True}
+
+
+def test_document_ingestion_atomic_writer_handles_concurrent_replacements(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "document.json"
+    payloads = [{"metadata": {"writer": index}, "blocks": []} for index in range(12)]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda value: document_ingestion._write_document_atomically(path, value), payloads))
+    assert json.loads(path.read_text(encoding="utf-8")) in payloads
+    assert list(tmp_path.glob("document.json.*.tmp")) == []
