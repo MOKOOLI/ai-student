@@ -315,17 +315,38 @@ def create_audio_script(payload: AudioScriptRequest) -> dict[str, Any]:
     sentences = _sentences(payload.text)
     if not sentences:
         sentences = [payload.text.strip()]
-    chunks: list[list[str]] = [[]]
+    fragments: list[str] = []
     for sentence in sentences:
-        if len(" ".join(chunks[-1])) + len(sentence) > 900 and len(chunks) < payload.max_chunks:
-            chunks.append([])
-        chunks[-1].append(sentence)
-    chunks = [chunk for chunk in chunks if chunk]
+        remaining = sentence.strip()
+        while len(remaining) > 6000:
+            split_at = remaining.rfind(" ", 0, 6000)
+            split_at = split_at if split_at >= 3000 else 6000
+            fragments.append(remaining[:split_at].strip())
+            remaining = remaining[split_at:].strip()
+        if remaining:
+            fragments.append(remaining)
+    chunks: list[str] = []
+    current = ""
+    for fragment in fragments:
+        candidate = (current + " " + fragment).strip()
+        if current and len(candidate) > 6000:
+            chunks.append(current)
+            current = fragment
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    if len(chunks) > payload.max_chunks:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=422,
+            detail=f"This passage needs at least {len(chunks)} audio chunks. Increase the chunk limit or shorten the source text.",
+        )
     return {
         "title": payload.title,
         "format": "tts_ready_text",
         "chunks": [
-            {"index": index, "heading": f"Part {index}", "text": " ".join(chunk), "estimated_seconds_at_150_wpm": max(1, round(len(_words(" ".join(chunk))) / 2.5))}
+            {"index": index, "heading": f"Part {index}", "text": chunk, "estimated_seconds_at_150_wpm": max(1, round(len(_words(chunk)) / 2.5))}
             for index, chunk in enumerate(chunks, start=1)
         ],
         "intro": f"Welcome to {payload.title}. Listen for the main ideas, then pause and recall them.",
