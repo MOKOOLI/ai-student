@@ -159,4 +159,4 @@ PR [#72](https://github.com/MOKOOLI/ai-student/pull/72) extends the existing 100
 - Added a Playwright smoke path, API contract tests, and review-count validation. The earlier CI failure in the route-registration test was fixed by asserting the generated OpenAPI paths rather than internal route wrappers.
 - Current PR validation is still running; do not count these partial foundations as completed full product modules until the latest checks pass and the remaining export, model, audio, analytics, and device acceptance work is delivered.
 
-The 100-task ledger remains **64 evidenced / 36 open**. This count is intentionally unchanged: the new work advances foundations for tasks 087–091 but does not satisfy their complete acceptance criteria. PR #72 is not merged at this checkpoint.
+The 100-task ledger remains **64 evidenced / 36 open**. This count is intentionally unchanged: the new work advances foundations for tasks 087–091 but does not satisfy their complete acceptance criteria. PR #72 has been merged to main as commit b6571fc98fe4ae9e2af0028dbbf49b728b863b9a. Post-merge GitHub Actions are re-running; the Vercel deployment check remains rate-limited.
