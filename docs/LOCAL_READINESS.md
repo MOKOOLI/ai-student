@@ -29,3 +29,8 @@ Use `-Strict` to return a non-zero exit code when a required prerequisite is mis
 The script is read-only. It checks Python and required imports, Node/npm, FFmpeg, optional Tesseract/Ollama, installed local Ollama models, and the local engine health endpoint. It does not upload files or call a cloud model.
 
 A passing result means prerequisites are present, not that video/document ingestion, Whisper quality, GPU acceleration, model correctness, accessibility, or production deployment has been validated. Complete the documented end-to-end smoke test before release.
+
+
+## Optional offline text-to-speech
+
+For the workbench WAV feature, install `services/ai-engine/requirements-audio.txt` in the AI-engine virtual environment and confirm that Windows has a speech voice installed. The local API exposes `/api/v1/workbench/audio-voices` to list voices without a remote request. This is optional: missing pyttsx3 or an unavailable Windows speech driver must not prevent the rest of AI Student from starting. Voice language quality depends on the installed OS voice; a Persian voice must be installed separately if Persian narration is required.
