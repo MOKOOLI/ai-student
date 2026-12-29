@@ -71,6 +71,10 @@ export default function WorkbenchPage() {
   const [audioUrl, setAudioUrl] = useState("");
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState("");
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreMessage, setRestoreMessage] = useState("");
+  const [restoreError, setRestoreError] = useState("");
 
   useEffect(() => {
     if (mode !== "audio") return;
@@ -336,6 +340,37 @@ export default function WorkbenchPage() {
       setExporting(false);
     }
   }
+
+
+  async function restoreLocalBackup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!restoreFile) return;
+    if (restoreFile.size > 2 * 1024 * 1024 * 1024 + 16 * 1024 * 1024) {
+      setRestoreError("حجم فایل از محدودیت ۲ گیگابایت بیشتر است.");
+      return;
+    }
+    setRestoreBusy(true);
+    setRestoreError("");
+    setRestoreMessage("");
+    try {
+      const payload = new FormData();
+      payload.append("file", restoreFile);
+      const response = await fetch(API + "/api/v1/data/restore", { method: "POST", body: payload });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = typeof body.detail === "string" ? body.detail : "بازیابی نسخه پشتیبان انجام نشد.";
+        throw new Error(detail);
+      }
+      setRestoreMessage(`${body.file_count} فایل با موفقیت بازیابی شد؛ ${Math.round((body.total_size_bytes || 0) / 1024)} کیلوبایت. هیچ فایل موجودی بازنویسی نشد.`);
+      setRestoreFile(null);
+      event.currentTarget.reset();
+    } catch (cause) {
+      setRestoreError(cause instanceof Error ? cause.message : "بازیابی نسخه پشتیبان انجام نشد.");
+    } finally {
+      setRestoreBusy(false);
+    }
+  }
+
   const sourceMode = mode === "language" || mode === "presentation" || mode === "audio";
   const numberField = (label: string, value: number, setter: (value: number) => void, max = 100000) => (
     <label className={styles.field}>{label}<input type="number" min={0} max={max} value={value} onChange={(event) => setter(Math.max(0, Math.min(max, Number(event.target.value) || 0)))} /></label>
@@ -351,6 +386,21 @@ export default function WorkbenchPage() {
         <div className={styles.privacy}><span /> متن ورودی کارگاه ذخیره نمی‌شود؛ جلسه‌های تمرین فقط محلی ذخیره و قابل حذف‌اند · پردازش ابری غیرفعال</div>
         <a className={styles.backupLink} href={`${API}/api/v1/data/backup`} download aria-label="دریافت نسخه پشتیبان از داده‌های محلی">دریافت نسخه پشتیبان محلی ↓</a>
       </header>
+
+      <section className={styles.backupPanel} aria-labelledby="backup-restore-title">
+        <div>
+          <h2 id="backup-restore-title">بازیابی نسخه پشتیبان محلی</h2>
+          <p>فایل ZIP فقط پس از بررسی ساختار، مسیرها و checksum وارد می‌شود. فایل‌های موجود هرگز بازنویسی نمی‌شوند؛ اگر تداخل وجود داشته باشد، کل عملیات رد می‌شود.</p>
+        </div>
+        <form onSubmit={restoreLocalBackup} className={styles.restoreForm}>
+          <label className={styles.field}>انتخاب فایل پشتیبان
+            <input type="file" accept=".zip,application/zip" onChange={(event) => { setRestoreFile(event.target.files?.[0] || null); setRestoreError(""); setRestoreMessage(""); }} />
+          </label>
+          <button type="submit" disabled={!restoreFile || restoreBusy}>{restoreBusy ? "در حال بررسی و بازیابی امن…" : "بررسی و بازیابی بدون بازنویسی"}</button>
+        </form>
+        {restoreMessage && <p className={styles.success} role="status" aria-live="polite">{restoreMessage}</p>}
+        {restoreError && <p className={styles.error} role="alert">{restoreError}</p>}
+      </section>
 
       <nav className={styles.tabs} aria-label="ابزارهای کارگاه یادگیری">
         {modes.map((item) => <button key={item.id} type="button" className={mode === item.id ? styles.activeTab : ""} onClick={() => switchMode(item.id)}>
