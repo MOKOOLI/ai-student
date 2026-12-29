@@ -314,7 +314,8 @@ def test_restore_rejects_corrupt_zip(backup_client):
 
 
 def test_restore_rolls_back_new_files_if_a_later_file_cannot_be_written(backup_client, monkeypatch):
-    client, root = backup_client
+    _, root = backup_client
+    client = TestClient(main.app, raise_server_exceptions=False)
     payload = make_backup({
         "data/first/one.txt": b"one",
         "data/second/two.txt": b"two",
