@@ -201,6 +201,8 @@ def create_audio_script(payload: AudioScriptRequest) -> dict[str, Any]:
 def summarize_performance(payload: PerformanceRequest) -> dict[str, Any]:
     """Report observed activity ratios with explicit denominators and no mastery score."""
     invalid = []
+    if payload.reviews_completed > payload.reviews_due:
+        invalid.append("reviews_completed cannot exceed reviews_due")
     if payload.quiz_correct > payload.quiz_attempts:
         invalid.append("quiz_correct cannot exceed quiz_attempts")
     if payload.exam_correct > payload.exam_attempts:
