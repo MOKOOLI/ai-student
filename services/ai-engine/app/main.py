@@ -3897,7 +3897,7 @@ def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 
     serialized = json.dumps(value, ensure_ascii=False, indent=2)
     if len(serialized.encode("utf-8")) > max_bytes:
         raise HTTPException(status_code=413, detail="Local learning data exceeds its safety limit.")
-    temporary = path.with_name(path.name + ".tmp")
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(serialized, encoding="utf-8")
         os.replace(temporary, path)

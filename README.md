@@ -104,6 +104,10 @@ Next.js App Router frontend:
 - Default limits: 50 MB per PDF, 300 pages, 30,000 extracted characters per page and 2,000,000 characters per document. Configure with `AI_STUDENT_MAX_RESEARCH_MB` and `AI_STUDENT_MAX_RESEARCH_PAGES`.
 - Common standalone headings (Abstract, Introduction, Methods, Results, Discussion, Conclusion, Limitations and References) are detected heuristically. This can miss nonstandard layouts and is not a validated document parser.
 - Research-library retrieval uses local BM25 lexical ranking, not semantic embeddings; related concepts without shared words may not match. Scanned/image-only pages are flagged; OCR, DOI lookup, citation generation and semantic paper analysis are not yet included.
+## Local data and concurrency boundary
+
+The AI engine stores learner content and progress on the configured local data directory. JSON artifacts are written through a same-directory temporary file and atomic replacement so interrupted writes do not leave a partially serialized destination. Temporary filenames are unique, so simultaneous file replacements do not collide. This is a single-user, single-engine-process design: concurrent requests that read, modify and replace the same logical store are not a multi-user transaction system, and last-writer-wins updates may occur. Do not run multiple workers against the same data directory or expose the local engine as a shared multi-user service. Back up the data directory before manual changes; no cloud copy is created.
+
 ## Run locally
 
 Requirements: Windows 11, Python 3.11+, Node.js 22+ (CI validated on Node.js 24), and FFmpeg available on PATH.

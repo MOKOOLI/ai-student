@@ -81,6 +81,20 @@ def test_flashcard_review_rejects_corrupt_state_before_mutation(client):
     assert json.loads(path.read_text(encoding="utf-8"))[card_id]["repetitions"] == -1
 
 
+
+def test_atomic_json_writer_handles_concurrent_replacements(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "state.json"
+    payloads = [{"writer": index, "content": "x" * 2000} for index in range(16)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda payload: main._write_json_atomically(path, payload), payloads))
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved in payloads
+    assert list(tmp_path.glob("state.json.*.tmp")) == []
+
+
 def test_health_reports_local_mode(client, monkeypatch):
     monkeypatch.setattr(main, "ffmpeg_path", lambda: None)
     response = client.get("/health")
