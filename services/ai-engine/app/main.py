@@ -686,7 +686,7 @@ def _backup_file_inventory() -> list[tuple[Path, str, int]]:
             raise HTTPException(status_code=413, detail="Local backup contains too many files; reduce the data set and retry.")
         if total_bytes + size > MAX_BACKUP_BYTES:
             raise HTTPException(status_code=413, detail="Local backup exceeds the 2 GiB safety limit.")
-        inventory.append((candidate, relative.as_posix(), size))
+        inventory.append((candidate, "data/" + relative.as_posix(), size))
         total_bytes += size
     return inventory
 
