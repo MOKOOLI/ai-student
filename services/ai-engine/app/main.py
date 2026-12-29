@@ -2752,7 +2752,7 @@ def _validate_tutor_session_store(value: Any) -> dict[str, dict[str, Any]]:
             if not isinstance(message, dict):
                 raise ValueError("Tutor message must be an object.")
             role, content = message.get("role", "user"), message.get("content", "")
-            if role not in {"user", "assistant"} or not isinstance(content, str) or len(content) > 12_000:
+            if not isinstance(role, str) or role not in {"user", "assistant"} or not isinstance(content, str) or len(content) > 12_000:
                 raise ValueError("Tutor message role or content is invalid.")
             evidence_ids = message.get("evidence_ids", [])
             if not isinstance(evidence_ids, list) or len(evidence_ids) > 60 or any(
