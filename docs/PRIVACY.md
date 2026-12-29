@@ -37,6 +37,10 @@ The source-grounded guided-practice feature stores its question, selected lectur
 
 Other workbench passage-processing endpoints do not persist the submitted passage. Optional WAV synthesis uses an installed operating-system speech voice, writes the generated audio only to a temporary directory, reads the bytes for the response, and deletes the temporary file. The browser may retain the returned audio blob URL in memory while the page is open; it is not saved to the AI Student data directory unless the user explicitly downloads it.
 
+## Local backup export
+
+The local engine provides `GET /api/v1/data/backup` to download a ZIP archive of regular files under the configured data directory. The archive includes a versioned manifest and SHA-256 checksums. Symbolic links, hidden files, cache/temp directories, lock files and partial `.tmp` files are excluded. Export is limited to 5,000 files and 2 GiB; the ZIP is created in a temporary directory and removed after streaming. The service does not upload the archive or retain a second copy. A backup may contain sensitive recordings, transcripts, documents and learning history, so users must protect the downloaded file. Automated restore/import and a one-click full-data deletion control are not yet implemented; users can remove the local data directory themselves after stopping the engine.
+
 ## Optional local speech voices
 
 The optional pyttsx3 integration enumerates and uses voices installed in the operating system. AI Student does not download speech voices or send narration text to a hosted speech provider. Voice identifiers and names are read from the local speech engine only when the learner opens the Audio Learning tool.
