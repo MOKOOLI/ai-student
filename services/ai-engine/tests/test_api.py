@@ -2427,7 +2427,7 @@ def test_library_practice_store_writer_is_atomic_and_size_bounded(monkeypatch):
     main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
     store = main.DATA_ROOT / "library_practice_sessions.json"
     store.write_text('{"existing": true}', encoding="utf-8")
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(main.HTTPException) as error:
         main._write_library_practice_sessions({"x" * 32: {"payload": "x" * (5 * 1024 * 1024)}})
     assert error.value.status_code == 413
     assert store.read_text(encoding="utf-8") == '{"existing": true}'
