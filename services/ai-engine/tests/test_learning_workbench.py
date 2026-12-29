@@ -56,6 +56,37 @@ def test_language_coach_rejects_oversized_exercise_count():
     assert response.status_code == 422
 
 
+
+def test_language_coach_checks_answers_with_unicode_and_punctuation_normalization():
+    correct = client.post("/api/v1/workbench/language-coach/check", json={
+        "expected_answer": "Mitochondria",
+        "learner_answer": "  MITOCHONDRIA!  ",
+    })
+    assert correct.status_code == 200
+    assert correct.json()["is_correct"] is True
+    assert correct.json()["stored"] is False
+    assert "Mitochondria" not in correct.text
+
+    incorrect = client.post("/api/v1/workbench/language-coach/check", json={
+        "expected_answer": "homeostasis",
+        "learner_answer": "homeostatic",
+    })
+    assert incorrect.status_code == 200
+    assert incorrect.json()["is_correct"] is False
+    assert "does not evaluate" not in incorrect.json()["limitation"]
+
+
+def test_language_coach_answer_check_rejects_blank_and_oversized_answers():
+    blank = client.post("/api/v1/workbench/language-coach/check", json={
+        "expected_answer": "mitochondria", "learner_answer": "   ",
+    })
+    assert blank.status_code == 422
+    oversized = client.post("/api/v1/workbench/language-coach/check", json={
+        "expected_answer": "mitochondria", "learner_answer": "x" * 201,
+    })
+    assert oversized.status_code == 422
+
+
 def test_presentation_outline_keeps_source_excerpts():
     response = client.post("/api/v1/workbench/presentation-outline", json={
         "title": "Cell Biology",
@@ -123,6 +154,7 @@ def test_workbench_endpoints_are_registered():
     assert {
         "/api/v1/workbench/problem-solver",
         "/api/v1/workbench/language-coach",
+        "/api/v1/workbench/language-coach/check",
         "/api/v1/workbench/presentation-outline",
         "/api/v1/workbench/audio-script",
         "/api/v1/workbench/performance",

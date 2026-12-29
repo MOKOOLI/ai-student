@@ -167,3 +167,14 @@ The PR head passed 213 backend tests, 12 browser tests, TypeScript/production bu
 PR [#80](https://github.com/MOKOOLI/ai-student/pull/80) merged as `aadafb76429e513f3e7ee5b365d5659da568e028`. The document library now supports bounded rasterization of selected PDF pages and optional local Tesseract OCR, with page/line provenance and uncertain-text metadata. It limits each request to 20 pages, validates PDF structure and encryption state, and caps upload size, page count, pixel count, processing time and OCR output. The UI exposes page-range and language selection.
 
 The PR passed 223 backend tests, browser smoke, web TypeScript/production build, dependency audits and CodeQL. CI mocks the rendering and OCR engines. Actual Windows PDFium/Tesseract operation, Persian/English language-pack availability and representative OCR quality remain owner-device checks. Complex layout reconstruction, tables, handwriting and reading-order fidelity are not claimed. Production deployment remains unconfirmed.
+
+
+## Implementation update — interactive language retrieval practice — 29 December 2026
+
+The next workbench increment closes a small but important learning-loop gap without pretending to deliver a grammar-aware language model:
+- Cloze exercises now accept a learner response and offer an explicit answer-check action before revealing the expected answer.
+- The local API compares normalized Unicode text (NFKC, case-folding and punctuation/whitespace normalization), returns only a correctness signal and feedback, and does not echo the expected answer or persist learner input.
+- The workbench supports keyboard Enter submission, per-exercise response state, retry after a wrong answer, and a separate explicit answer-reveal control.
+- Automated coverage includes case/punctuation normalization, wrong-answer behavior, blank/oversized input rejection and OpenAPI route registration.
+
+This remains deterministic exact-answer practice: it does not assess grammar, translation quality, semantic equivalence, pronunciation or overall language proficiency. Task 088 remains open until the full multilingual Language Coach acceptance criteria are met. This increment adds no hosted service, paid dependency or cloud processing.

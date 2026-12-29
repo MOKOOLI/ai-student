@@ -51,6 +51,8 @@ export default function WorkbenchPage() {
   const [studyMinutes, setStudyMinutes] = useState(0);
   const [result, setResult] = useState<WorkbenchResult | null>(null);
   const [revealed, setRevealed] = useState<number[]>([]);
+  const [languageAnswers, setLanguageAnswers] = useState<Record<string, string>>({});
+  const [languageChecks, setLanguageChecks] = useState<Record<string, {status: string; feedback: string}>>({});
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -110,6 +112,8 @@ export default function WorkbenchPage() {
     setResult(null);
     setError("");
     setRevealed([]);
+    setLanguageAnswers({});
+    setLanguageChecks({});
     setCompletedSteps([]);
     setAudioUrl("");
     setAudioError("");
@@ -287,6 +291,8 @@ export default function WorkbenchPage() {
     setError("");
     setResult(null);
     setRevealed([]);
+    setLanguageAnswers({});
+    setLanguageChecks({});
     setCompletedSteps([]);
     setAudioUrl("");
     setAudioChunkIndex(0);
@@ -309,6 +315,19 @@ export default function WorkbenchPage() {
       setError(cause instanceof Error ? cause.message : "ارتباط با موتور محلی برقرار نشد.");
     } finally {
       setBusy(false);
+    }
+  }
+
+
+  async function checkLanguageAnswer(exercise: WorkbenchResult) {
+    const submitted = languageAnswers[exercise.id] || "";
+    if (!submitted.trim()) return;
+    setLanguageChecks((current) => ({ ...current, [exercise.id]: { status: "checking", feedback: "در حال بررسی پاسخ…" } }));
+    try {
+      const checked = await post("language-coach/check", { expected_answer: exercise.answer, learner_answer: submitted });
+      setLanguageChecks((current) => ({ ...current, [exercise.id]: { status: checked.is_correct ? "correct" : "incorrect", feedback: checked.feedback } }));
+    } catch (cause) {
+      setLanguageChecks((current) => ({ ...current, [exercise.id]: { status: "error", feedback: cause instanceof Error ? cause.message : "بررسی پاسخ انجام نشد." } }));
     }
   }
 
@@ -497,6 +516,9 @@ export default function WorkbenchPage() {
           <p className={styles.notice}>{result.limitation}</p>
           <div className={styles.exerciseList}>{result.exercises?.map((exercise: any, index: number) => <article className={styles.exercise} key={exercise.id}>
             <span className={styles.eyebrow}>تمرین {index + 1} · {exercise.type}</span><p>{exercise.prompt}</p>
+            <label className={styles.field}>پاسخ تو<input type="text" value={languageAnswers[exercise.id] || ""} maxLength={200} onChange={(event) => { setLanguageAnswers(current => ({ ...current, [exercise.id]: event.target.value })); setLanguageChecks(current => { const next = { ...current }; delete next[exercise.id]; return next; }); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void checkLanguageAnswer(exercise); } }} /></label>
+            <button type="button" className={styles.reveal} disabled={!languageAnswers[exercise.id]?.trim() || languageChecks[exercise.id]?.status === "checking"} onClick={() => void checkLanguageAnswer(exercise)}>{languageChecks[exercise.id]?.status === "checking" ? "در حال بررسی…" : "بررسی پاسخ من"}</button>
+            {languageChecks[exercise.id] && <p className={languageChecks[exercise.id].status === "correct" ? styles.success : languageChecks[exercise.id].status === "checking" ? styles.muted : styles.notice} role="status">{languageChecks[exercise.id].feedback}</p>}
             <button type="button" className={styles.reveal} onClick={() => setRevealed(old => old.includes(index) ? old.filter(n => n !== index) : [...old, index])}>{revealed.includes(index) ? "پنهان‌کردن پاسخ" : "نمایش پاسخ"}</button>
             {revealed.includes(index) && <div className={styles.answer}><b>پاسخ: {exercise.answer}</b><small>متن اصلی: {exercise.source_sentence}</small><small>{exercise.self_check}</small></div>}
           </article>)}</div>
