@@ -784,7 +784,7 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
         manifest = json.loads(manifest_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail="Backup manifest is invalid or corrupted.") from exc
-    if not isinstance(manifest, dict) or manifest.get("format") != "ai-student-local-backup" or manifest.get("format_version") != 1:
+    if not isinstance(manifest, dict) or manifest.get("format") != "ai-student-local-backup" or type(manifest.get("format_version")) is not int or manifest.get("format_version") != 1:
         raise HTTPException(status_code=422, detail="Unsupported backup format or version.")
     entries = manifest.get("files")
     if not isinstance(entries, list) or len(entries) > MAX_BACKUP_FILES:
@@ -835,6 +835,10 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
         if total_size > MAX_BACKUP_BYTES:
             raise HTTPException(status_code=413, detail="Backup expands beyond the 2 GiB safety limit.")
         validated.append((info, name, size, digest))
+    for folded_path in seen_paths:
+        segments = folded_path.split("/")
+        if any("/".join(segments[:index]) in seen_paths for index in range(2, len(segments))):
+            raise HTTPException(status_code=422, detail="Backup contains a file and a nested path with the same name.")
     if total_size != manifest["total_size_bytes"] or set(info_by_name) != {item[1] for item in validated}:
         raise HTTPException(status_code=422, detail="Backup manifest totals or paths do not match the archive.")
     return manifest, validated
