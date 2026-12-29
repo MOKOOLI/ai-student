@@ -207,6 +207,8 @@ def test_local_audio_synthesis_returns_wav_and_cleans_temporary_file(monkeypatch
     })
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/wav"
+    assert response.headers["cache-control"] == "no-store, max-age=0"
+    assert response.headers["x-content-type-options"] == "nosniff"
     assert 'filename="ai-student-audio.wav"' in response.headers["content-disposition"]
     assert response.content[:4] == b"RIFF"
     assert response.content[8:12] == b"WAVE"
