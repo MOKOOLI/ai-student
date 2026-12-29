@@ -2819,3 +2819,45 @@ def test_keyframe_manifest_reader_rejects_path_traversal(tmp_path):
     }), encoding="utf-8")
     with pytest.raises(HTTPException):
         main._read_bounded_json_file(path, artifact_type="keyframes")
+
+
+def test_library_practice_evidence_skips_corrupt_video_artifacts(tmp_path, monkeypatch):
+    job_root = tmp_path / "jobs"
+    job_id = "8" * 32
+    job_dir = job_root / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text("{broken", encoding="utf-8")
+    (job_dir / "ocr.json").write_text(json.dumps({
+        "results": [{
+            "frame": "frame_1.jpg",
+            "timestamp_seconds": 1.5,
+            "text": "Mitochondrial respiration and ATP production.",
+        }],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "JOB_DIR", job_root)
+    evidence, selected, skipped = main._collect_library_practice_evidence("mitochondrial respiration", 5)
+    assert selected == 1
+    assert skipped == 1
+    assert len(evidence) == 1
+    assert evidence[0]["source"] == "slide OCR"
+
+
+def test_library_practice_evidence_caps_aggregate_records(tmp_path, monkeypatch):
+    job_root = tmp_path / "jobs"
+    job_id = "9" * 32
+    job_dir = job_root / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "source.mp4").write_bytes(b"video")
+    (job_dir / "transcript.json").write_text(json.dumps({
+        "segments": [
+            {"start": index, "end": index + 0.5, "text": "Mitochondrial respiration evidence."}
+            for index in range(2_050)
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "JOB_DIR", job_root)
+    evidence, selected, skipped = main._collect_library_practice_evidence("mitochondrial respiration", 5)
+    assert selected == 1
+    assert skipped == 0
+    assert len(evidence) == 16
+    assert len({item["timestamp_seconds"] for item in evidence}) == 16
