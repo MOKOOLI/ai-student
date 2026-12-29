@@ -2402,6 +2402,38 @@ def test_library_practice_stages_hints_feedback_and_solution_after_attempt(clien
     assert repeated_solution.status_code == 409
 
 
+def test_library_practice_rejects_malformed_saved_state(client, monkeypatch):
+    main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    store = main.DATA_ROOT / "library_practice_sessions.json"
+    store.write_text(json.dumps({
+        "z" * 32: {
+            "session_id": "y" * 32,
+            "stage": "unknown",
+            "question": "A question",
+            "hint": "A hint",
+            "evidence": [],
+            "attempts": [],
+        }
+    }), encoding="utf-8")
+    response = client.post("/api/v1/library/practice/step", json={
+        "session_id": "z" * 32,
+        "learner_step": "A step",
+    })
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Saved practice sessions are invalid."
+
+
+def test_library_practice_store_writer_is_atomic_and_size_bounded(monkeypatch):
+    main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    store = main.DATA_ROOT / "library_practice_sessions.json"
+    store.write_text('{"existing": true}', encoding="utf-8")
+    with pytest.raises(HTTPException) as error:
+        main._write_library_practice_sessions({"x" * 32: {"payload": "x" * (5 * 1024 * 1024)}})
+    assert error.value.status_code == 413
+    assert store.read_text(encoding="utf-8") == '{"existing": true}'
+    assert not store.with_name(store.name + ".tmp").exists()
+
+
 def test_library_practice_requires_source_evidence_and_valid_session(client, monkeypatch):
     folder = main.JOB_DIR / ("6" * 32)
     folder.mkdir(parents=True)
