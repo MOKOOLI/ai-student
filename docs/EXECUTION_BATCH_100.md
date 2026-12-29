@@ -153,10 +153,25 @@ PR [#72](https://github.com/MOKOOLI/ai-student/pull/72) extends the existing 100
 - Problem Solver: five-step reasoning scaffold and learner-level prompts; it does not validate or generate domain solutions.
 - Language Coach: source-grounded cloze retrieval practice with answer reveal; it is not yet a grammar-aware multilingual coach.
 - Presentation Maker: source-traceable editable outline; PowerPoint export is now implemented in PR #72; citation/visual authoring remain open.
-- Audio Learning: segmented TTS-ready text; local speech synthesis and playback remain open.
+- Audio Learning: segmented TTS-ready text plus optional local WAV synthesis/playback are implemented in the current batch; persistent audio-revision library and Windows voice acceptance remain open.
 - Performance Analyst: denominator-aware activity ratios; longitudinal, validated learning analytics remain open.
 - Added a responsive /workbench page and homepage navigation link for all five workflows.
 - Added a Playwright smoke path, API contract tests, and review-count validation. The earlier CI failure in the route-registration test was fixed by asserting the generated OpenAPI paths rather than internal route wrappers.
 - PR #72 passed all eight PR checks (172 backend tests, 7 browser tests, TypeScript, production build, CodeQL and dependency audits). Post-merge checks are re-running on main. Local model, audio synthesis, analytics validation and owner-device acceptance remain open.
 
 The 100-task ledger now records **65 evidenced / 35 open**. Task 089 is checked because editable PPTX export is implemented and tested; tasks 087, 088, 090 and 091 remain open because their full acceptance criteria are not yet met. PR #72 has been merged to main as commit b6571fc98fe4ae9e2af0028dbbf49b728b863b9a. Post-merge GitHub Actions are re-running; the Vercel deployment check remains rate-limited.
+
+
+## Learning-loop and offline audio batch — 29 December 2026
+
+Branch `feature/learning-loop-audio-batch` advances the existing modules without changing the evidence or local-first constraints:
+- Optional pyttsx3 offline speech synthesis API: enumerate installed OS voices and generate a bounded WAV attachment in a temporary directory; no cloud fallback, persistent audio file, or mandatory dependency.
+- Workbench audio UI: choose an installed voice and a text chunk, synthesize, play, and download WAV.
+- Source-grounded problem practice is now reachable inside /workbench through the existing loopback Ollama practice workflow, not only the deterministic five-step scaffold.
+- Added bounded list/read/delete endpoints for saved practice sessions so a learner can resume after page reload and remove a session locally.
+- Practice persistence now validates nested evidence/attempt fields, serializes writes under the existing process lock, and uses unique temporary files before atomic replacement.
+- Workbench performance mode can read actual learner-wide analytics and the seven-day capacity-aware study plan; manually entered activity remains clearly separate.
+- Added API and browser tests for local TTS responses, missing optional dependency, voice validation, temporary-file cleanup, practice recovery/deletion, audio playback/download, and actual analytics integration.
+- Updated README, local readiness and workbench documentation.
+
+This is still a branch under validation, not a merged release. The batch does not close Windows voice-language quality, persistent audio library, or real-device acceptance. Do not count the full Audio Learning or Problem Solver product modules as complete yet.
