@@ -674,9 +674,9 @@ def _backup_file_inventory() -> list[tuple[Path, str, int]]:
         if candidate.is_symlink() or not candidate.is_file():
             continue
         relative = candidate.relative_to(root)
-        if any(part in _BACKUP_EXCLUDED_DIRS for part in relative.parts):
+        if any(part in _BACKUP_EXCLUDED_DIRS or part.startswith(".") for part in relative.parts):
             continue
-        if candidate.name.endswith((".tmp", ".lock")) or candidate.name.startswith("."):
+        if candidate.name.endswith((".tmp", ".lock")):
             continue
         resolved = candidate.resolve()
         if not resolved.is_relative_to(root):
