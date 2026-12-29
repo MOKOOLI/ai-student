@@ -42,6 +42,20 @@ class LanguageRequest(BaseModel):
     exercise_count: int = Field(default=5, ge=1, le=12)
 
 
+
+
+class LanguageAnswerCheckRequest(BaseModel):
+    expected_answer: str = Field(min_length=1, max_length=200)
+    learner_answer: str = Field(min_length=1, max_length=200)
+
+
+def _normalize_language_answer(value: str) -> str:
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", normalized, flags=re.UNICODE)).strip()
+
+
 class PresentationRequest(SourceTextRequest):
     slide_count: int = Field(default=8, ge=3, le=20)
 
@@ -135,6 +149,25 @@ def build_language_exercises(payload: LanguageRequest) -> dict[str, Any]:
         "generation_method": "source_grounded_cloze",
         "cloud_processing": False,
         "limitation": "Cloze selection is a deterministic length-based heuristic, not grammar-aware; verify vocabulary and meaning in context.",
+    }
+
+
+@router.post("/language-coach/check")
+def check_language_answer(payload: LanguageAnswerCheckRequest) -> dict[str, Any]:
+    """Check a cloze response deterministically without storing learner text."""
+    expected = _normalize_language_answer(payload.expected_answer)
+    submitted = _normalize_language_answer(payload.learner_answer)
+    if not expected or not submitted:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail="A non-empty answer is required.")
+    correct = submitted == expected
+    return {
+        "is_correct": correct,
+        "feedback": "پاسخ درست است؛ حالا جمله را با واژهٔ هدف توضیح بده." if correct else "هنوز دقیقاً مطابق پاسخ تمرین نیست؛ دوباره به جمله و بافت آن توجه کن.",
+        "comparison": "unicode_nfkc_casefold_punctuation_insensitive",
+        "cloud_processing": False,
+        "stored": False,
+        "limitation": "این فقط تطبیق واژهٔ جای‌خالی است؛ کیفیت ترجمه، دستور زبان یا درک کلی زبان را ارزیابی نمی‌کند.",
     }
 
 
