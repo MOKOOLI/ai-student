@@ -1011,7 +1011,7 @@ def run_keyframe_ocr(
     interval_seconds = 30
     if manifest_path.is_file():
         try:
-            manifest = _read_bounded_json_file(manifest_path, error_detail="Stored keyframe manifest is invalid.")
+            manifest = _read_bounded_json_file(manifest_path, error_detail="Stored keyframe manifest is invalid.", artifact_type="keyframes")
             interval_seconds = int(manifest.get("interval_seconds", 30))
         except (OSError, ValueError, json.JSONDecodeError):
             interval_seconds = 30
@@ -1099,7 +1099,7 @@ def get_video_transcript(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Transcript was not found for this job.")
 
     try:
-        return _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
+        return _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored transcript could not be read.") from exc
 
@@ -1113,7 +1113,7 @@ def get_video_ocr(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="OCR results were not found for this job.")
 
     try:
-        return _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
+        return _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored OCR results could not be read.") from exc
 
@@ -3927,6 +3927,7 @@ def _read_bounded_json_file(
     *,
     max_bytes: int | None = None,
     error_detail: str = "Stored local artifact is invalid.",
+    artifact_type: str | None = None,
 ) -> dict[str, Any]:
     """Read a bounded JSON object without trusting files in the local data directory."""
     if max_bytes is None:
@@ -3944,6 +3945,44 @@ def _read_bounded_json_file(
         raise HTTPException(status_code=500, detail=error_detail) from exc
     if not isinstance(value, dict):
         raise HTTPException(status_code=500, detail=error_detail)
+
+    def invalid_shape() -> None:
+        raise HTTPException(status_code=500, detail=error_detail)
+
+    if artifact_type == "transcript" and "segments" in value:
+        segments = value["segments"]
+        if not isinstance(segments, list) or len(segments) > 100_000:
+            invalid_shape()
+        for segment in segments:
+            if not isinstance(segment, dict) or not isinstance(segment.get("text"), str) or len(segment["text"]) > 20_000:
+                invalid_shape()
+            for field in ("start", "end"):
+                number = segment.get(field)
+                if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number) or number < 0:
+                    invalid_shape()
+    elif artifact_type == "ocr" and "results" in value:
+        results = value["results"]
+        if not isinstance(results, list) or len(results) > 10_000:
+            invalid_shape()
+        for result in results:
+            if not isinstance(result, dict) or not isinstance(result.get("text"), str) or len(result["text"]) > 20_000:
+                invalid_shape()
+            timestamp = result.get("timestamp_seconds")
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0:
+                invalid_shape()
+    elif artifact_type == "keyframes":
+        interval = value.get("interval_seconds", 30)
+        frames = value.get("frames", [])
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not math.isfinite(interval) or not 1 <= interval <= 3600:
+            invalid_shape()
+        if not isinstance(frames, list) or len(frames) > 120:
+            invalid_shape()
+        for frame in frames:
+            if not isinstance(frame, dict) or not isinstance(frame.get("file"), str) or Path(frame["file"]).name != frame["file"]:
+                invalid_shape()
+            timestamp = frame.get("timestamp_seconds")
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0:
+                invalid_shape()
     return value
 
 
