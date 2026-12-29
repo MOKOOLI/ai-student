@@ -3882,7 +3882,7 @@ def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
                 not isinstance(session_id, str) or len(session_id) != 32
                 or not isinstance(session, dict)
                 or session.get("session_id") != session_id
-                or session.get("stage") not in {"awaiting_step", "solution_revealed"}
+                or not isinstance(session.get("stage"), str) or session.get("stage") not in ("awaiting_step", "solution_revealed")
                 or not isinstance(session.get("question"), str) or not session["question"].strip()
                 or len(session["question"]) > 2000
                 or not isinstance(session.get("hint"), str) or len(session["hint"]) > 12000
