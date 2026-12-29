@@ -397,6 +397,28 @@ export default function WorkbenchPage() {
               {numberField("پاسخ‌های درست امتحان", examCorrect, setExamCorrect)}
               {numberField("دقایق مطالعه", studyMinutes, setStudyMinutes, 1000000)}
             </div>
+            <div className={styles.actions}>
+              <button type="button" className={styles.secondaryButton} onClick={loadSavedPerformance} disabled={savedBusy}>{savedBusy ? "در حال خواندن سوابق…" : "بارگذاری سوابق واقعی یادگیری من"}</button>
+            </div>
+            {savedError && <p className={styles.error} role="alert">{savedError}</p>}
+            {savedActivity && <div className={styles.savedPanel}>
+              <b>فعالیت ثبت‌شده در کتابخانهٔ محلی</b>
+              <p className={styles.muted}>{savedActivity.processed_lecture_count} از {savedActivity.available_lecture_count} درس پردازش‌شده</p>
+              <div className={styles.metricsGrid}>
+                {Object.entries(savedActivity.summary || {}).map(([key, value]) => <div className={styles.metric} key={key}><small>{key.replaceAll("_", " ")}</small><b>{typeof value === "number" ? value.toLocaleString() : "—"}</b></div>)}
+              </div>
+              <p className={styles.notice}>این‌ها شمارش‌های واقعی مرور و آزمون ذخیره‌شده‌اند؛ امتیاز تسلط یا پیش‌بینی نمره نیستند.</p>
+              {savedActivity.concepts?.length > 0 && <div className={styles.savedConcepts}>
+                <b>مفهوم‌های دارای فعالیت یا خطا</b>
+                {savedActivity.concepts.slice(0, 8).map((concept: any) => <div key={concept.concept_id}><span>{concept.label}</span><small>{concept.review_events} مرور · {concept.incorrect_quiz_attempts + concept.incorrect_exam_attempts} پاسخ نادرست · {concept.signal.replaceAll("_", " ")}</small></div>)}
+              </div>}
+            </div>}
+            {savedPlan && <div className={styles.savedPanel}>
+              <b>برنامهٔ مرور هفت‌روزه</b>
+              <p className={styles.muted}>{savedPlan.scheduled?.due_flashcards || 0} مرور · {savedPlan.scheduled?.quiz_retries || 0} بازآزمایی · {savedPlan.scheduled?.ai_exam_retries || 0} بازبینی امتحان · {savedPlan.unscheduled?.due_flashcards || 0} مرور انجام‌نشده در ظرفیت برنامه</p>
+              <div className={styles.savedPlanDays}>{(savedPlan.days || []).map((day: any) => <div key={day.date}><b>روز {day.day_number} · {day.date}</b><small>{day.estimated_minutes}/{day.capacity_minutes} دقیقه</small>{day.tasks?.map((task: any, index: number) => <span key={index}>{task.title} · {task.item_count} مورد</span>)}</div>)}</div>
+              <p className={styles.muted}>برنامه بر اساس داده‌های فعلی و ظرفیت روزانه ساخته شده؛ پیش‌بینی عملکرد نیست.</p>
+            </div>}
           </>}
           <div className={styles.actions}><button type="submit" disabled={busy}>{busy ? "در حال پردازش محلی…" : "اجرا و مشاهده نتیجه"} <span>↗</span></button><span>بدون ارسال به سرویس خارجی</span></div>
         </form>
