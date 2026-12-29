@@ -349,6 +349,7 @@ export default function WorkbenchPage() {
         <h1>کارگاه یکپارچه یادگیری</h1>
         <p>پنج ابزار برای تمرین عمیق، بازیابی فعال، ساخت محتوای آموزشی و پایش فعالیت؛ با پردازش محلی و بدون API پولی.</p>
         <div className={styles.privacy}><span /> متن ورودی کارگاه ذخیره نمی‌شود؛ جلسه‌های تمرین فقط محلی ذخیره و قابل حذف‌اند · پردازش ابری غیرفعال</div>
+        <a className={styles.backupLink} href={`${API}/api/v1/data/backup`} download aria-label="دریافت نسخه پشتیبان از داده‌های محلی">دریافت نسخه پشتیبان محلی ↓</a>
       </header>
 
       <nav className={styles.tabs} aria-label="ابزارهای کارگاه یادگیری">
