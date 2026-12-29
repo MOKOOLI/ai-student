@@ -53,6 +53,7 @@ export default function WorkbenchPage() {
   const [revealed, setRevealed] = useState<number[]>([]);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
   function switchMode(next: Mode) {
@@ -91,6 +92,34 @@ export default function WorkbenchPage() {
     }
   }
 
+  async function exportPresentation() {
+    setExporting(true);
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/workbench/presentation-pptx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title || "ارائه آموزشی", text: source, slide_count: slideCount }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(typeof body.detail === "string" ? body.detail : "خروجی پاورپوینت ناموفق بود (" + response.status + ").");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ai-student-presentation.pptx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ساخت فایل پاورپوینت انجام نشد.");
+    } finally {
+      setExporting(false);
+    }
+  }
   const sourceMode = mode === "language" || mode === "presentation" || mode === "audio";
   const numberField = (label: string, value: number, setter: (value: number) => void, max = 100000) => (
     <label className={styles.field}>{label}<input type="number" min={0} max={max} value={value} onChange={(event) => setter(Math.max(0, Math.min(max, Number(event.target.value) || 0)))} /></label>
@@ -176,6 +205,7 @@ export default function WorkbenchPage() {
             {slide.key_points?.length > 0 && <ul>{slide.key_points.map((point: string, i: number) => <li key={i}>{point}</li>)}</ul>}
             {slide.source_excerpt && <blockquote>{slide.source_excerpt}</blockquote>}
           </article>)}</div>
+          <div className={styles.actions}><button type="button" onClick={exportPresentation} disabled={exporting}>{exporting ? "در حال ساخت فایل…" : "دریافت فایل پاورپوینت قابل ویرایش"} ↧</button><span>ساخت فایل به‌صورت محلی و بدون ذخیره دائمی</span></div>
         </>}
         {mode === "audio" && <>
           <p className={styles.notice}>متن آماده گویندگی است؛ فایل صوتی تولید نشده است.</p>
