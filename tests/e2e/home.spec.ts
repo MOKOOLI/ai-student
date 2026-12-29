@@ -186,3 +186,38 @@ test("video upload can be cancelled and retried without selecting the file again
   await expect(page.getByText(/Upload complete/i)).toBeVisible();
   expect(uploadCalls).toBe(2);
 });
+
+
+test("learning workbench exposes all five local learning tools", async ({ page }) => {
+  await page.route("**/api/v1/workbench/problem-solver", (route) => route.fulfill({
+    json: {
+      problem: "Explain a reaction.",
+      learner_level: "intermediate",
+      workflow: [
+        { step: 1, title: "Restate", prompt: "Rewrite the problem precisely." },
+        { step: 2, title: "Extract", prompt: "List known facts." },
+        { step: 3, title: "Plan", prompt: "State assumptions." },
+        { step: 4, title: "Solve", prompt: "Choose a method." },
+        { step: 5, title: "Verify", prompt: "Check the result." },
+      ],
+      clarifying_questions: ["What is expected?"],
+      next_action: "Review the constraints.",
+      generation_method: "deterministic_scaffold",
+      limitation: "This endpoint structures reasoning; it does not solve the problem.",
+    },
+  }));
+  await page.goto("/workbench");
+  await expect(page.getByRole("heading", { level: 1, name: "کارگاه یکپارچه یادگیری" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /مربی زبان/ })).toBeVisible();
+  await page.getByLabel("صورت مسئله").fill("Explain why a reaction changes with temperature.");
+  await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
+  await expect(page.getByText("۱. Restate")).toBeVisible();
+  await page.getByRole("button", { name: /مربی زبان/ }).click();
+  await expect(page.getByRole("heading", { name: "تمرین بازیابی فعال بساز" })).toBeVisible();
+  await page.getByRole("button", { name: /طرح ارائه/ }).click();
+  await expect(page.getByRole("heading", { name: "طرح اسلایدهای قابل ویرایش بساز" })).toBeVisible();
+  await page.getByRole("button", { name: /یادگیری شنیداری/ }).click();
+  await expect(page.getByRole("heading", { name: "متن آموزشی شنیداری آماده کن" })).toBeVisible();
+  await page.getByRole("button", { name: /تحلیل عملکرد/ }).click();
+  await expect(page.getByRole("heading", { name: "فعالیت واقعی یادگیری را ثبت کن" })).toBeVisible();
+});
