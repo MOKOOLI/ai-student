@@ -35,7 +35,7 @@ POST /api/v1/videos/{job_id}/ocr?language=eng+fas
 
 Supported language values are `eng`, `fas`, and `eng+fas`. OCR output is saved locally as `data/jobs/{job_id}/ocr.json`.
 
-The document library also exposes scanned-PDF OCR at `POST /api/v1/documents/pdf-ocr`. It renders a selected range of up to 20 pages per request using pypdfium2, then runs local Tesseract. The PDF upload is capped at 30 MiB, page count at 1,000, rasterized pages at 20 megapixels, and OCR text at 500,000 characters. The optional OCR requirements include pypdfium2; the Tesseract executable and language data remain separate system installs. The endpoint does not reconstruct complex layouts, tables, handwriting, or reading order. OCR confidence is a heuristic; verify against the source PDF.
+The current endpoint uses the default 30-second frame interval. It does not yet perform layout reconstruction, table extraction, or transcript-to-slide alignment. These are planned follow-up improvements.
 
 ## Privacy
 
