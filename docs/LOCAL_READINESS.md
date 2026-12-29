@@ -33,7 +33,7 @@ A passing result means prerequisites are present, not that video/document ingest
 
 ## Local data backup
 
-With the local engine running, download a backup from `http://127.0.0.1:8000/api/v1/data/backup` or call the endpoint from the local frontend. The ZIP contains a SHA-256 manifest and data files. The export is capped at 5,000 files / 2 GiB and skips symlinks, hidden/temp/lock files and cache directories. This is export-only; do not assume the archive can be restored automatically. Keep the downloaded archive encrypted or in another secure location because it may contain private course materials.
+With the local engine running, download a backup from `http://127.0.0.1:8000/api/v1/data/backup` or call the endpoint from the local frontend. The ZIP contains a SHA-256 manifest and data files. The export is capped at 5,000 files / 2 GiB and skips symlinks, hidden/temp/lock files and cache directories. To restore, open `/workbench`, select the ZIP under **بازیابی نسخه پشتیبان محلی**, and choose **بررسی و بازیابی بدون بازنویسی**. The engine verifies the manifest, paths, sizes and checksums before merging. It never overwrites existing files; if any destination conflicts, resolve those conflicts and retry the whole archive. Keep the downloaded archive encrypted or in another secure location because it may contain private course materials. A handled write failure triggers best-effort rollback, but the import is not a crash-proof filesystem transaction.
 
 ## Optional offline text-to-speech
 
