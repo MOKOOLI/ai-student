@@ -178,3 +178,15 @@ The next workbench increment closes a small but important learning-loop gap with
 - Automated coverage includes case/punctuation normalization, wrong-answer behavior, blank/oversized input rejection and OpenAPI route registration.
 
 This remains deterministic exact-answer practice: it does not assess grammar, translation quality, semantic equivalence, pronunciation or overall language proficiency. Task 088 remains open until the full multilingual Language Coach acceptance criteria are met. This increment adds no hosted service, paid dependency or cloud processing.
+
+
+## Implementation update — persistent offline audio revisions — 29 December 2026
+
+A cohesive Audio Learning increment adds a local revision library rather than leaving synthesized WAVs as transient downloads:
+- Save a selected narration chunk as a local WAV with title, source title, chunk index, voice/rate settings, UTC creation time, byte count and SHA-256 metadata.
+- List recent local revisions, download/stream a revision after checksum and RIFF/WAVE validation, and delete individual revisions.
+- Bound storage to 100 items, 25 MiB per WAV and 250 MiB total; reject malformed IDs and oversized requests. Writes use unique temporary files, fsync and atomic replacement; temporary/partial files are cleaned on handled failures.
+- Add a Persian RTL workbench library panel with refresh, download and delete actions.
+- Add tests for save/list/download/delete lifecycle, invalid IDs, input bounds and corruption detection.
+
+This closes the code-side persistent local audio-revision workflow, but task 090 remains open pending owner Windows acceptance of installed voices, Persian/English pronunciation quality, playback, and end-to-end import-to-revision usability. No cloud TTS, paid dependency or remote storage is introduced.

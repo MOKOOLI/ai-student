@@ -75,3 +75,8 @@ Install or enable a Windows speech voice in the operating system language settin
 - The session store is validated, capped at 100 sessions / 5 MiB, and written with unique temporary files under the existing in-process write lock. The engine remains a single-user, single-process local service.
 - The workbench offers resume and delete controls. Session evidence IDs are session-scoped; stable lecture IDs and timestamps are retained with each excerpt.
 - Performance mode can load the actual learner-wide analytics and seven-day review plan. Manual activity entry remains separate and is never silently mixed with stored data.
+
+
+## Persistent local audio revisions
+
+The Audio Learning workbench can save a generated narration chunk to the local audio_revisions directory. Each item has source/title/chunk metadata, synthesis settings, UTC timestamp, byte count and SHA-256. The API supports bounded listing, verified WAV download and per-item deletion. Limits are 100 items, 25 MiB per item and 250 MiB total. Audio is synthesized only through installed OS voices; no remote TTS is used. Install the optional audio requirements and validate the installed voice's language and pronunciation locally. The revision library is stored under the configured AI_STUDENT_DATA_DIR (or the engine's local data directory).

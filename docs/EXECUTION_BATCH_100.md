@@ -212,3 +212,8 @@ PR [#80](https://github.com/MOKOOLI/ai-student/pull/80) merged as `aadafb76429e5
 - Added API tests for selected-page provenance, invalid inputs, out-of-range pages and missing optional renderer.
 - PR checks passed: 223 backend tests, browser smoke, web build/type checks, dependency audits and CodeQL. OCR/PDFium execution is mocked in CI; real Windows binaries, language packs and quality remain device checks.
 - The evidence ledger remains **66/100**; this increment does not close full scanned-document/layout or learning-module acceptance criteria.
+
+
+### Audio revision library implementation note — 29 December 2026
+
+The local Audio Learning workflow now includes bounded persistent WAV revisions (save/list/verified download/delete) with source/chunk metadata, SHA-256 integrity checks, atomic file writes and a Persian RTL library panel. Automated coverage exercises the complete API lifecycle and corruption rejection. This is code-side progress only; task 090 remains unchecked until Windows voice availability, Persian/English pronunciation and actual playback/import acceptance are verified on the owner's device. The existing evidence count remains 66/100; do not count the full module as complete yet.
