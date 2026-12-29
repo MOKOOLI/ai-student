@@ -33,6 +33,7 @@ RESEARCH_DIR = DATA_ROOT / "research"
 MAX_RESEARCH_BYTES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_MB", "50")) * 1024 * 1024
 MAX_RESEARCH_PAGES = int(os.getenv("AI_STUDENT_MAX_RESEARCH_PAGES", "300"))
 MAX_STORED_RESEARCH_BYTES = 8 * 1024 * 1024
+MAX_STORED_VIDEO_ARTIFACT_BYTES = 5 * 1024 * 1024
 MAX_RESEARCH_INDEX_DOCUMENTS = 200
 MAX_RESEARCH_INDEX_CHARACTERS = 20_000_000
 MAX_UPLOAD_BYTES = int(os.getenv("AI_STUDENT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
@@ -1010,7 +1011,7 @@ def run_keyframe_ocr(
     interval_seconds = 30
     if manifest_path.is_file():
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = _read_bounded_json_file(manifest_path, error_detail="Stored keyframe manifest is invalid.", artifact_type="keyframes")
             interval_seconds = int(manifest.get("interval_seconds", 30))
         except (OSError, ValueError, json.JSONDecodeError):
             interval_seconds = 30
@@ -1098,7 +1099,7 @@ def get_video_transcript(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Transcript was not found for this job.")
 
     try:
-        return json.loads(transcript_path.read_text(encoding="utf-8"))
+        return _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored transcript could not be read.") from exc
 
@@ -1112,7 +1113,7 @@ def get_video_ocr(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="OCR results were not found for this job.")
 
     try:
-        return json.loads(ocr_path.read_text(encoding="utf-8"))
+        return _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail="Stored OCR results could not be read.") from exc
 
@@ -1137,7 +1138,7 @@ def get_video_timeline(job_id: str) -> dict[str, Any]:
 
     try:
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 start_seconds = float(segment["start"])
                 end_seconds = float(segment["end"])
@@ -1154,7 +1155,7 @@ def get_video_timeline(job_id: str) -> dict[str, Any]:
                 source_counts["speech"] += 1
 
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for index, result in enumerate(ocr_output.get("results", []), start=1):
                 timestamp = float(result["timestamp_seconds"])
                 events.append({
@@ -1216,7 +1217,7 @@ def search_video_knowledge(
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 content = str(segment.get("text", "")).strip()
                 if query_folded in content.casefold():
@@ -1231,7 +1232,7 @@ def search_video_knowledge(
 
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for index, result in enumerate(ocr_output.get("results", []), start=1):
                 content = str(result.get("text", "")).strip()
                 if query_folded in content.casefold():
@@ -1301,7 +1302,7 @@ def ask_lecture(
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 content = str(segment.get("text", "")).strip()
                 folded = content.casefold()
@@ -1320,7 +1321,7 @@ def ask_lecture(
 
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for index, item in enumerate(ocr_output.get("results", []), start=1):
                 content = str(item.get("text", "")).strip()
                 folded = content.casefold()
@@ -1378,14 +1379,14 @@ def get_structured_lecture_notes(job_id: str) -> dict[str, Any]:
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 content = str(segment.get("text", "")).strip()
                 if content:
                     entries.append({"evidence_id": f"speech-{index:06d}", "timestamp_seconds": float(segment["start"]), "end_seconds": float(segment.get("end", segment["start"])), "source_type": "transcript", "source_label": "Speech transcript", "text": content})
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for index, item in enumerate(ocr_output.get("results", []), start=1):
                 content = str(item.get("text", "")).strip()
                 if content:
@@ -1431,7 +1432,7 @@ def export_lecture_notes(job_id: str):
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for segment in transcript.get("segments", []):
                 content = str(segment.get("text", "")).strip()
                 if content:
@@ -1443,7 +1444,7 @@ def export_lecture_notes(job_id: str):
 
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for item in ocr_output.get("results", []):
                 content = str(item.get("text", "")).strip()
                 if content:
@@ -1523,14 +1524,14 @@ def generate_extractive_flashcards(job_id: str, limit: int = Query(20, ge=1, le=
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for segment in transcript.get("segments", []):
                 content = str(segment.get("text", "")).strip()
                 if content:
                     entries.append({"timestamp_seconds": float(segment["start"]), "source": "transcript", "source_label": "Speech transcript", "text": content})
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for item in ocr_output.get("results", []):
                 content = str(item.get("text", "")).strip()
                 if content:
@@ -1728,14 +1729,14 @@ def build_lecture_knowledge_graph(
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for item in transcript.get("segments", []):
                 content = str(item.get("text", "")).strip()
                 if content:
                     evidence_segments.append({"timestamp_seconds": float(item["start"]), "source": "speech transcript", "text": content})
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for item in ocr.get("results", []):
                 content = str(item.get("text", "")).strip()
                 if content:
@@ -2688,7 +2689,7 @@ def _exam_source_evidence(job_id: str) -> list[dict[str, Any]]:
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for segment in transcript.get("segments", []):
                 content = str(segment.get("text", "")).strip()
                 if content:
@@ -2700,7 +2701,7 @@ def _exam_source_evidence(job_id: str) -> list[dict[str, Any]]:
                     })
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for item in ocr.get("results", []):
                 content = str(item.get("text", "")).strip()
                 if content:
@@ -3921,6 +3922,70 @@ def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 
         raise HTTPException(status_code=500, detail=error_detail) from exc
 
 
+def _read_bounded_json_file(
+    path: Path,
+    *,
+    max_bytes: int | None = None,
+    error_detail: str = "Stored local artifact is invalid.",
+    artifact_type: str | None = None,
+) -> dict[str, Any]:
+    """Read a bounded JSON object without trusting files in the local data directory."""
+    if max_bytes is None:
+        max_bytes = MAX_STORED_VIDEO_ARTIFACT_BYTES
+    try:
+        if path.stat().st_size > max_bytes:
+            raise HTTPException(status_code=500, detail=f"{error_detail} File exceeds the safety limit.")
+        raw = path.read_bytes()
+        if len(raw) > max_bytes:
+            raise HTTPException(status_code=500, detail=f"{error_detail} File exceeds the safety limit.")
+        value = json.loads(raw.decode("utf-8"))
+    except HTTPException:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail=error_detail) from exc
+    if not isinstance(value, dict):
+        raise HTTPException(status_code=500, detail=error_detail)
+
+    def invalid_shape() -> None:
+        raise HTTPException(status_code=500, detail=error_detail)
+
+    if artifact_type == "transcript" and "segments" in value:
+        segments = value["segments"]
+        if not isinstance(segments, list) or len(segments) > 100_000:
+            invalid_shape()
+        for segment in segments:
+            if not isinstance(segment, dict) or not isinstance(segment.get("text"), str) or len(segment["text"]) > 20_000:
+                invalid_shape()
+            for field in ("start", "end"):
+                number = segment.get(field)
+                if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number) or number < 0:
+                    invalid_shape()
+    elif artifact_type == "ocr" and "results" in value:
+        results = value["results"]
+        if not isinstance(results, list) or len(results) > 10_000:
+            invalid_shape()
+        for result in results:
+            if not isinstance(result, dict) or not isinstance(result.get("text"), str) or len(result["text"]) > 20_000:
+                invalid_shape()
+            timestamp = result.get("timestamp_seconds")
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0:
+                invalid_shape()
+    elif artifact_type == "keyframes":
+        interval = value.get("interval_seconds", 30)
+        frames = value.get("frames", [])
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not math.isfinite(interval) or not 1 <= interval <= 3600:
+            invalid_shape()
+        if not isinstance(frames, list) or len(frames) > 120:
+            invalid_shape()
+        for frame in frames:
+            if not isinstance(frame, dict) or not isinstance(frame.get("file"), str) or Path(frame["file"]).name != frame["file"]:
+                invalid_shape()
+            timestamp = frame.get("timestamp_seconds")
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0:
+                invalid_shape()
+    return value
+
+
 def _read_library_practice_sessions() -> dict[str, dict[str, Any]]:
     path = DATA_ROOT / "library_practice_sessions.json"
     try:
@@ -4264,7 +4329,7 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for index, segment in enumerate(transcript.get("segments", []), start=1):
                 content = str(segment.get("text", "")).strip()
                 matched = sorted({t for t in tokens if t in content.casefold()})
@@ -4278,7 +4343,7 @@ def personal_tutor(job_id: str, payload: TutorRequest) -> dict[str, Any]:
                     })
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for index, item in enumerate(ocr.get("results", []), start=1):
                 content = str(item.get("text", "")).strip()
                 matched = sorted({t for t in tokens if t in content.casefold()})
@@ -4459,7 +4524,7 @@ def generate_local_study_guide(job_id: str) -> dict[str, Any]:
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
             for segment in transcript.get("segments", []):
                 content = str(segment.get("text", "")).strip()
                 if content:
@@ -4470,7 +4535,7 @@ def generate_local_study_guide(job_id: str) -> dict[str, Any]:
                     })
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr_output = json.loads(ocr_path.read_text(encoding="utf-8"))
+            ocr_output = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
             for item in ocr_output.get("results", []):
                 content = str(item.get("text", "")).strip()
                 if content:

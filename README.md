@@ -117,6 +117,10 @@ Next.js App Router frontend:
 
 The AI engine stores learner content and progress on the configured local data directory. JSON artifacts are written through a same-directory temporary file and atomic replacement so interrupted writes do not leave a partially serialized destination. Temporary filenames are unique, so simultaneous file replacements do not collide. This is a single-user, single-engine-process design: concurrent requests that read, modify and replace the same logical store are not a multi-user transaction system, and last-writer-wins updates may occur. Do not run multiple workers against the same data directory or expose the local engine as a shared multi-user service. Back up the data directory before manual changes; no cloud copy is created.
 
+### Video artifact read safety
+
+Saved transcripts, OCR results and keyframe manifests are treated as untrusted local files when read back. Their JSON must be a valid object and must remain within the 5 MiB artifact limit; transcript segments, OCR results and keyframe metadata also receive structural, numeric-range, count and path checks. Malformed, non-object, oversized or structurally unsafe files are rejected instead of being returned to the frontend or passed into downstream timeline/learning routes. This limit matches the bounded JSON persistence helper used by the video pipeline.
+
 ## Run locally
 
 Requirements: Windows 11, Python 3.11+, Node.js 22+ (CI validated on Node.js 24), and FFmpeg available on PATH.

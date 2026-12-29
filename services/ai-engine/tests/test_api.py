@@ -2737,3 +2737,85 @@ def test_research_library_search_skips_corrupt_pdf_documents(client, tmp_path, m
     assert response.status_code == 200
     assert response.json()["count"] == 1
     assert response.json()["results"][0]["filename"] == "valid.pdf"
+
+
+def test_transcript_endpoint_rejects_malformed_saved_json(client):
+    job_id = "2" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "transcript.json").write_text("{broken", encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/transcript")
+    assert response.status_code == 500
+
+
+def test_transcript_endpoint_rejects_oversized_saved_json(client, monkeypatch):
+    job_id = "3" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "transcript.json").write_text(json.dumps({"segments": []}) + (" " * 128), encoding="utf-8")
+    monkeypatch.setattr(main, "MAX_STORED_VIDEO_ARTIFACT_BYTES", 16, raising=False)
+    response = client.get(f"/api/v1/videos/{job_id}/transcript")
+    assert response.status_code == 500
+
+
+def test_ocr_endpoint_rejects_malformed_saved_json(client):
+    job_id = "4" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "ocr.json").write_text("not-json", encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/ocr")
+    assert response.status_code == 500
+
+
+def test_ocr_endpoint_rejects_non_object_saved_json(client):
+    job_id = "5" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "ocr.json").write_text(json.dumps(["unexpected", "list"]), encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/ocr")
+    assert response.status_code == 500
+
+
+def test_bounded_json_reader_rejects_file_that_grows_after_stat(tmp_path):
+    from fastapi import HTTPException
+
+    path = tmp_path / "artifact.json"
+    path.write_text(json.dumps({"ok": True}), encoding="utf-8")
+    with pytest.raises(HTTPException):
+        main._read_bounded_json_file(path, max_bytes=1)
+
+
+def test_transcript_endpoint_rejects_invalid_segment_shape(client):
+    job_id = "6" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "transcript.json").write_text(json.dumps({
+        "job_id": job_id,
+        "segments": [{"start": 0, "end": "later", "text": "unsafe"}],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/transcript")
+    assert response.status_code == 500
+
+
+def test_ocr_endpoint_rejects_non_finite_timestamps(client):
+    job_id = "7" * 32
+    job_dir = main.JOB_DIR / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "ocr.json").write_text(json.dumps({
+        "job_id": job_id,
+        "results": [{"frame": "frame_1.jpg", "timestamp_seconds": float("nan"), "text": "unsafe"}],
+    }), encoding="utf-8")
+    response = client.get(f"/api/v1/videos/{job_id}/ocr")
+    assert response.status_code == 500
+
+
+def test_keyframe_manifest_reader_rejects_path_traversal(tmp_path):
+    from fastapi import HTTPException
+
+    path = tmp_path / "keyframes.json"
+    path.write_text(json.dumps({
+        "interval_seconds": 30,
+        "frames": [{"file": "../secret.txt", "timestamp_seconds": 0}],
+    }), encoding="utf-8")
+    with pytest.raises(HTTPException):
+        main._read_bounded_json_file(path, artifact_type="keyframes")
