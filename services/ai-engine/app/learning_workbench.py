@@ -6,9 +6,12 @@ answers, language proficiency, psychometric validity, or mastery.
 from __future__ import annotations
 
 import re
+from io import BytesIO
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+from pptx import Presentation
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["learning-workbench"])
@@ -169,6 +172,37 @@ def create_presentation_outline(payload: PresentationRequest) -> dict[str, Any]:
         "limitation": "This is an outline, not a rendered slide deck; verify claims and add citations/visuals before presenting.",
     }
 
+
+@router.post("/presentation-pptx")
+def export_presentation_pptx(payload: PresentationRequest) -> StreamingResponse:
+    """Render the source-traceable outline as an editable, in-memory PowerPoint file."""
+    outline = create_presentation_outline(payload)
+    presentation = Presentation()
+    for item in outline["slides"]:
+        slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+        slide.shapes.title.text = item["title"][:180]
+        body = slide.placeholders[1].text_frame
+        body.clear()
+        for point in item["key_points"]:
+            paragraph = body.add_paragraph()
+            paragraph.text = str(point)[:500]
+            paragraph.level = 0
+        excerpt = item.get("source_excerpt")
+        if excerpt:
+            paragraph = body.add_paragraph()
+            paragraph.text = f"Source excerpt: {excerpt[:1200]}"
+            paragraph.level = 0
+        if not body.paragraphs:
+            body.text = "Generated locally by AI Student."
+    buffer = BytesIO()
+    presentation.save(buffer)
+    buffer.seek(0)
+    headers = {"Content-Disposition": 'attachment; filename="ai-student-presentation.pptx"'}
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers=headers,
+    )
 
 @router.post("/audio-script")
 def create_audio_script(payload: AudioScriptRequest) -> dict[str, Any]:
