@@ -235,3 +235,26 @@ def test_local_audio_synthesis_reports_optional_dependency(monkeypatch):
 def test_local_audio_synthesis_rejects_oversized_text():
     response = client.post("/api/v1/workbench/audio-wav", json={"text": "x" * 6001})
     assert response.status_code == 422
+
+
+def test_audio_script_chunks_never_exceed_local_tts_character_limit():
+    response = client.post("/api/v1/workbench/audio-script", json={
+        "title": "Long source",
+        "text": "A" * 7000,
+        "max_chunks": 2,
+    })
+    assert response.status_code == 200
+    chunks = response.json()["chunks"]
+    assert len(chunks) == 2
+    assert all(0 < len(chunk["text"]) <= 6000 for chunk in chunks)
+    assert "".join(chunk["text"] for chunk in chunks) == "A" * 7000
+
+
+def test_audio_script_rejects_chunk_limit_that_would_drop_source_content():
+    response = client.post("/api/v1/workbench/audio-script", json={
+        "title": "Long source",
+        "text": "A" * 13000,
+        "max_chunks": 2,
+    })
+    assert response.status_code == 422
+    assert "needs at least 3 audio chunks" in response.json()["detail"]
