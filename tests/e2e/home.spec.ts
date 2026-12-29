@@ -247,3 +247,125 @@ test("learning workbench exposes all five local learning tools", async ({ page }
   await page.getByRole("button", { name: /تحلیل عملکرد/ }).click();
   await expect(page.getByRole("heading", { name: "فعالیت واقعی یادگیری را ثبت کن" })).toBeVisible();
 });
+
+
+test("workbench resumes and deletes source-grounded practice sessions", async ({ page }) => {
+  const sessionId = "a".repeat(32);
+  const evidence = [{
+    evidence_id: "P1",
+    job_id: "b".repeat(32),
+    source: "speech transcript",
+    timestamp_seconds: 12,
+    text: "Mitochondria generate ATP through cellular respiration.",
+    matched_terms: ["mitochondria", "ATP"],
+  }];
+  const session = {
+    session_id: sessionId,
+    stage: "solution_revealed",
+    question: "Explain ATP generation in mitochondria.",
+    hint: "Start by identifying the organelle and energy carrier.",
+    evidence,
+    attempts: [{
+      learner_step: "Mitochondria convert energy from nutrients into ATP.",
+      feedback: "This is supported by the cited lecture excerpt.",
+    }],
+    solution: "The lecture describes ATP generation during cellular respiration.",
+    cloud_processing: false,
+  };
+  await page.route("**/api/v1/library/practice", (route) => route.fulfill({
+    json: { ...session, stage: "awaiting_step", attempts: [], solution: undefined },
+  }));
+  await page.route("**/api/v1/library/practice/step", (route) => route.fulfill({
+    json: { session_id: sessionId, stage: "awaiting_step", step_count: 1, feedback: "This is supported by the cited lecture excerpt.", can_reveal_solution: true },
+  }));
+  await page.route("**/api/v1/library/practice/solution", (route) => route.fulfill({
+    json: { ...session, stage: "solution_revealed" },
+  }));
+  await page.route("**/api/v1/library/practice/sessions?limit=10", (route) => route.fulfill({
+    json: { count: 1, sessions: [{ session_id: sessionId, question: session.question, stage: "solution_revealed", attempt_count: 1, evidence_count: 1 }] },
+  }));
+  await page.route("**/api/v1/library/practice/sessions/" + sessionId, (route) => {
+    if (route.request().method() === "DELETE") return route.fulfill({ json: { status: "deleted", session_id: sessionId } });
+    return route.fulfill({ json: session });
+  });
+
+  await page.goto("/workbench");
+  await page.getByLabel("صورت مسئله").fill(session.question);
+  await page.getByRole("button", { name: "شروع تمرین با منابع درس‌های من" }).click();
+  await expect(page.getByText(session.hint)).toBeVisible();
+  await expect(page.getByText(/Mitochondria generate ATP/)).toBeVisible();
+  await page.getByLabel("گام بعدی استدلالت را بنویس").fill("Mitochondria convert energy into ATP.");
+  await page.getByRole("button", { name: "ثبت و دریافت بازخورد" }).click();
+  await expect(page.getByText("This is supported by the cited lecture excerpt.")).toBeVisible();
+  await page.getByRole("button", { name: "نمایش توضیح کامل" }).click();
+  await expect(page.getByText(session.solution)).toBeVisible();
+
+  await page.reload();
+  await page.getByLabel("صورت مسئله").fill("A different practice question for the next session.");
+  await page.getByRole("button", { name: "تمرین‌های ذخیره‌شده" }).click();
+  await page.getByRole("button", { name: /Explain ATP generation in mitochondria/ }).click();
+  await expect(page.getByText(session.solution)).toBeVisible();
+  await page.getByRole("button", { name: "حذف این جلسه از حافظهٔ محلی" }).click();
+  await expect(page.getByText(session.solution)).toHaveCount(0);
+});
+
+test("workbench synthesizes and downloads a local WAV chunk", async ({ page }) => {
+  const wav = Buffer.concat([
+    Buffer.from("RIFF"),
+    Buffer.from([40, 0, 0, 0]),
+    Buffer.from("WAVEfmt "),
+    Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 64, 31, 0, 0, 128, 62, 0, 0, 2, 0, 16, 0]),
+    Buffer.from("data"),
+    Buffer.from([4, 0, 0, 0, 0, 0, 0, 0]),
+  ]);
+  await page.route("**/api/v1/workbench/audio-voices", (route) => route.fulfill({
+    json: { voices: [{ id: "voice-1", name: "Offline Test Voice" }], voice_count: 1, cloud_processing: false },
+  }));
+  await page.route("**/api/v1/workbench/audio-script", (route) => route.fulfill({
+    json: { title: "Revision", format: "tts_ready_text", chunks: [{ index: 1, heading: "Part 1", text: "Mitochondria generate ATP during cellular respiration.", estimated_seconds_at_150_wpm: 3 }], audio_file_created: false, cloud_processing: false },
+  }));
+  await page.route("**/api/v1/workbench/audio-wav", (route) => route.fulfill({
+    status: 200,
+    contentType: "audio/wav",
+    body: wav,
+  }));
+  await page.goto("/workbench");
+  await page.getByRole("button", { name: /یادگیری شنیداری/ }).click();
+  await expect(page.getByLabel("صدای نصب‌شده روی سیستم")).toBeEnabled();
+  await page.getByLabel("عنوان محتوا").fill("Revision");
+  await page.getByLabel("متن منبع").fill("Mitochondria generate ATP during cellular respiration. Enzymes accelerate biochemical reactions.");
+  await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
+  await expect(page.getByText(/Mitochondria generate ATP/)).toBeVisible();
+  await page.getByRole("button", { name: "تولید فایل صوتی WAV" }).click();
+  await expect(page.locator("audio")).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("link", { name: "دانلود فایل صوتی WAV" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("ai-student-audio-part-1.wav");
+});
+
+test("workbench loads actual learner analytics and a capacity-aware review plan", async ({ page }) => {
+  await page.route("**/api/v1/learning-analytics?*", (route) => route.fulfill({
+    json: {
+      processed_lecture_count: 3,
+      available_lecture_count: 4,
+      summary: { flashcards: 12, review_events: 8, due_flashcards: 3, quiz_attempts: 5, incorrect_quiz_attempts: 2, exam_attempts: 4, incorrect_exam_attempts: 1 },
+      concepts: [{ concept_id: "c1", label: "Mitochondria", review_events: 4, incorrect_quiz_attempts: 1, incorrect_exam_attempts: 0, signal: "repeated_quiz_errors" }],
+      cloud_processing: false,
+    },
+  }));
+  await page.route("**/api/v1/study-plan?*", (route) => route.fulfill({
+    json: {
+      scheduled: { due_flashcards: 3, quiz_retries: 2, ai_exam_retries: 1, new_flashcards: 4 },
+      unscheduled: { due_flashcards: 0, quiz_retries: 0, ai_exam_retries: 0, new_flashcards: 0 },
+      days: [{ date: "2026-12-30", day_number: 1, capacity_minutes: 30, estimated_minutes: 10, tasks: [{ title: "Review due flashcards", item_count: 5 }] }],
+    },
+  }));
+  await page.goto("/workbench");
+  await page.getByRole("button", { name: /تحلیل عملکرد/ }).click();
+  await page.getByRole("button", { name: "بارگذاری سوابق واقعی یادگیری من" }).click();
+  await expect(page.getByText("فعالیت ثبت‌شده در کتابخانهٔ محلی")).toBeVisible();
+  await expect(page.getByText("Mitochondria")).toBeVisible();
+  await expect(page.getByText("برنامهٔ مرور هفت‌روزه")).toBeVisible();
+  await expect(page.getByText(/بازبینی امتحان/)).toBeVisible();
+});
