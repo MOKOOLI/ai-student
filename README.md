@@ -85,6 +85,14 @@ Next.js App Router frontend:
 - Default upload limit: 30 MB; expanded Office archive limit: 100 MB; extracted text limit: 2,000,000 characters. Configure with `AI_STUDENT_MAX_DOCUMENT_MB`.
 - Embedded images, diagrams, speaker notes and media are not extracted; BM25 ranks lexical term overlap but does not provide semantic retrieval.
 
+### Office archive and local-index safety
+
+- Office ZIP containers are rejected when they exceed 5,000 entries, 100 MB expanded size, contain encrypted entries, or exceed the configured per-entry expansion-ratio guard (1,000:1).
+- Extracted Office JSON is capped at 8 MB and written with unique same-directory temporary files plus atomic replacement. A failed oversized write leaves the previous file intact.
+- Listing and lexical search inspect at most 500 indexed Office documents per request and cap aggregate indexed text at 20 million characters. Corrupt or oversized stored documents are skipped in list/search and reported as invalid when fetched directly.
+- These are local resource-safety limits, not a multi-process database. The engine's documented single-process concurrency boundary still applies.
+
+
 ## Research PDF API
 
 ### Research Library interface
