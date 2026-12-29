@@ -177,14 +177,15 @@ The evidence ledger is now **66/100 evidenced / 34 open**. This is a checklist c
 
 ## Verified local backup restore batch — 29 December 2026
 
-PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) is under CI validation:
+PR [#76](https://github.com/MOKOOLI/ai-student/pull/76) merged as `45317ec5efe5b7d3971b36ebe330225db29c5107`:
 - Added `POST /api/v1/data/restore` with streaming upload to a temporary local file and a hard archive-size bound.
 - Verifies format/version, manifest, archive inventory, file sizes and SHA-256 digests before writing any destination.
 - Rejects path traversal, noncanonical/Windows-reserved names, case collisions, file/directory prefix conflicts, symlinks, non-regular entries, encrypted/unsupported ZIP entries, corrupt content and oversized expansion.
 - Stages the complete import first; merges only non-conflicting paths and never overwrites existing files. A conflict rejects the whole archive before writes. Handled write failures trigger best-effort rollback of files and directories created by the operation.
 - Adds a Persian RTL restore panel, success/conflict feedback, 16+ restore-focused backend cases and Playwright coverage.
 - Updates privacy and Windows readiness documentation. Import remains local-only and is not a crash-proof filesystem-wide transaction.
-- The 100-task evidence count remains 66/100; restore extends task 080 rather than closing another separately tracked task. One-click full-data deletion and owner-device verification remain open.
+- Validation on the PR head passed: 213 backend tests, 12 browser tests, TypeScript/production build, npm and Python dependency audits, and Python plus JavaScript/TypeScript CodeQL. Post-merge checks are running on the merge commit.
+- The 100-task evidence count remains 66/100; restore extends task 080 rather than closing another separately tracked task. One-click full-data deletion and owner-device verification remain open. Vercel remains rate-limited; deployment is not confirmed.
 
 
 ## Learning-loop and offline audio batch — 29 December 2026
