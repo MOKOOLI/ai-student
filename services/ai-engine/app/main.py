@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import shutil
 import subprocess
+import threading
 import uuid
 import urllib.error
 import urllib.parse
@@ -246,7 +247,7 @@ async def ingest_research_document(file: UploadFile = File(...)) -> dict[str, An
     }
     directory = RESEARCH_DIR / document_id
     directory.mkdir(parents=True, exist_ok=False)
-    (directory / "document.json").write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(directory / "document.json", document, error_detail="Could not safely save the indexed research document.")
     return {"status": "indexed", **metadata}
 
 
@@ -826,10 +827,7 @@ def transcribe_video_audio(job_id: str, model_size: str = "base") -> dict[str, A
         "segments": transcript_segments,
     }
     transcript_path = audio_path.parent / "transcript.json"
-    transcript_path.write_text(
-        json.dumps(transcript, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _write_json_atomically(transcript_path, transcript, error_detail="Could not safely save the lecture transcript.")
     transcript["local_transcript"] = str(transcript_path)
     return transcript
 
@@ -926,13 +924,10 @@ def extract_video_keyframes(
         }
         for index, frame in enumerate(frame_files)
     ]
-    (job_dir / "keyframes.json").write_text(
-        json.dumps(
-            {"interval_seconds": interval_seconds, "frames": frames},
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    _write_json_atomically(
+        job_dir / "keyframes.json",
+        {"interval_seconds": interval_seconds, "frames": frames},
+        error_detail="Could not safely save extracted key-frame metadata.",
     )
     return {
         "job_id": job_id,
@@ -1042,10 +1037,7 @@ def run_keyframe_ocr(
         "cloud_processing": False,
     }
     output_path = JOB_DIR / job_id / "ocr.json"
-    output_path.write_text(
-        json.dumps(output, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    _write_json_atomically(output_path, output, error_detail="Could not safely save OCR results.")
     output["local_ocr_result"] = str(output_path)
     return output
 
@@ -2216,13 +2208,8 @@ def get_learner_learning_analytics(
         card_by_id = {str(card["card_id"]): card for card in cards}
         review_path = folder / "flashcard_reviews.json"
         attempts_path = folder / "quiz_attempts.json"
-        try:
-            reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
-            attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
-            if not isinstance(reviews, dict) or not isinstance(attempts, list):
-                raise ValueError("Saved learning progress has an invalid shape.")
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            raise HTTPException(status_code=500, detail="Saved learning analytics data is invalid.") from exc
+        reviews = _read_flashcard_review_state(review_path)
+        attempts = _read_quiz_attempt_history(attempts_path)
 
         for card in cards:
             label = str(card.get("answer", "")).strip()
@@ -2662,12 +2649,7 @@ def submit_quiz_attempt(job_id: str, payload: QuizAttemptRequest) -> dict[str, A
 
     is_correct = payload.selected_option_index == item["correct_option_index"]
     attempts_path = JOB_DIR / job_id / "quiz_attempts.json"
-    try:
-        attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
-        if not isinstance(attempts, list):
-            raise ValueError("Quiz attempts must be a JSON list.")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved quiz attempts are invalid.") from exc
+    attempts = _read_quiz_attempt_history(attempts_path)
 
     record = {
         "quiz_id": item["quiz_id"],
@@ -3421,16 +3403,9 @@ def get_adaptive_study_plan(
     review_path = job_dir / "flashcard_reviews.json"
     attempts_path = job_dir / "quiz_attempts.json"
 
-    try:
-        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
-        attempts = json.loads(attempts_path.read_text(encoding="utf-8")) if attempts_path.is_file() else []
-        if not isinstance(reviews, dict) or not isinstance(attempts, list):
-            raise ValueError("Saved learning progress has an invalid shape.")
-        exam_sessions = _read_exam_sessions(job_dir)
-        if not isinstance(exam_sessions, list):
-            raise ValueError("Saved AI exam sessions have an invalid shape.")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved learning progress is invalid.") from exc
+    reviews = _read_flashcard_review_state(review_path)
+    attempts = _read_quiz_attempt_history(attempts_path)
+    exam_sessions = _read_exam_sessions(job_dir)
 
     now = datetime.now(timezone.utc)
     due_cards: list[dict[str, Any]] = []
@@ -3537,6 +3512,58 @@ def get_adaptive_study_plan(
     }
 
 
+def _read_flashcard_review_state(path: Path) -> dict[str, dict[str, Any]]:
+    """Load bounded spaced-repetition state and reject malformed or non-finite values."""
+    try:
+        if not path.is_file():
+            return {}
+        if path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Flashcard review state exceeds 2 MiB.")
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict) or len(value) > 100:
+            raise ValueError("Flashcard review state must contain at most 100 cards.")
+        for card_id, state in value.items():
+            if not isinstance(card_id, str) or not card_id or len(card_id) > 160 or not isinstance(state, dict):
+                raise ValueError("Flashcard review record has an invalid shape.")
+            repetitions, interval, ease = state.get("repetitions", 0), state.get("interval_days", 0), state.get("ease_factor", 2.5)
+            if isinstance(repetitions, bool) or not isinstance(repetitions, int) or not 0 <= repetitions <= 10000:
+                raise ValueError("Flashcard repetition count is invalid.")
+            if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not math.isfinite(interval) or not 0 <= interval <= 36500:
+                raise ValueError("Flashcard interval is invalid.")
+            if isinstance(ease, bool) or not isinstance(ease, (int, float)) or not math.isfinite(ease) or not 1.0 <= ease <= 4.0:
+                raise ValueError("Flashcard ease factor is invalid.")
+            for key in ("due_at", "last_reviewed_at"):
+                stamp = state.get(key)
+                if stamp is not None:
+                    if not isinstance(stamp, str) or datetime.fromisoformat(stamp.replace("Z", "+00:00")).tzinfo is None:
+                        raise ValueError("Flashcard timestamp is invalid.")
+            rating = state.get("last_rating")
+            if rating is not None and (isinstance(rating, bool) or not isinstance(rating, int) or rating not in range(4)):
+                raise ValueError("Flashcard rating is invalid.")
+        return value
+    except (OSError, json.JSONDecodeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+
+
+def _read_quiz_attempt_history(path: Path) -> list[dict[str, Any]]:
+    """Load a bounded quiz history without silently accepting malformed attempts."""
+    try:
+        if not path.is_file():
+            return []
+        if path.stat().st_size > 5 * 1024 * 1024:
+            raise ValueError("Quiz attempt history exceeds 5 MiB.")
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, list) or len(value) > 1000:
+            raise ValueError("Quiz attempt history must contain at most 1000 records.")
+        for attempt in value:
+            index = attempt.get("selected_option_index") if isinstance(attempt, dict) else None
+            if not isinstance(attempt, dict) or not isinstance(attempt.get("quiz_id"), str) or not isinstance(attempt.get("is_correct"), bool) or (index is not None and (isinstance(index, bool) or not isinstance(index, int) or index < 0)):
+                raise ValueError("Quiz attempt record has an invalid shape.")
+        return value
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Saved quiz attempts are invalid.") from exc
+
+
 @app.get("/api/v1/videos/{job_id}/flashcards/review")
 def get_flashcard_review_queue(job_id: str) -> dict[str, Any]:
     """Return source-grounded cards with locally persisted spaced-repetition state."""
@@ -3544,12 +3571,7 @@ def get_flashcard_review_queue(job_id: str) -> dict[str, Any]:
     cards_response = generate_extractive_flashcards(job_id, limit=100)
     cards = cards_response["cards"]
     review_path = JOB_DIR / job_id / "flashcard_reviews.json"
-    try:
-        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
-        if not isinstance(reviews, dict):
-            raise ValueError("Review state must be a JSON object.")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+    reviews = _read_flashcard_review_state(review_path)
 
     now = datetime.now(timezone.utc)
     queue = []
@@ -3594,12 +3616,7 @@ def review_flashcard(job_id: str, payload: FlashcardReviewRequest) -> dict[str, 
     if payload.card_id not in known_ids:
         raise HTTPException(status_code=404, detail="Flashcard was not found in this lecture.")
     review_path = JOB_DIR / job_id / "flashcard_reviews.json"
-    try:
-        reviews = json.loads(review_path.read_text(encoding="utf-8")) if review_path.is_file() else {}
-        if not isinstance(reviews, dict):
-            raise ValueError("Review state must be a JSON object.")
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=500, detail="Saved flashcard review state is invalid.") from exc
+    reviews = _read_flashcard_review_state(review_path)
 
     previous = reviews.get(payload.card_id, {})
     repetitions = int(previous.get("repetitions", 0)) if isinstance(previous, dict) else 0
@@ -3634,7 +3651,7 @@ def review_flashcard(job_id: str, payload: FlashcardReviewRequest) -> dict[str, 
         "last_rating": payload.rating,
     }
     reviews[payload.card_id] = state
-    review_path.write_text(json.dumps(reviews, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomically(review_path, reviews, max_bytes=2 * 1024 * 1024, error_detail="Could not safely save flashcard review state.")
     return {
         "job_id": job_id,
         "card_id": payload.card_id,
@@ -3875,16 +3892,20 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
 
 
 
+_JSON_WRITE_LOCK = threading.RLock()
+
+
 def _write_json_atomically(path: Path, value: Any, *, max_bytes: int = 5 * 1024 * 1024, error_detail: str = "Could not safely save local learning data.") -> None:
-    """Write bounded JSON with replace semantics so a failed write preserves the prior file."""
+    """Write bounded JSON with serialized in-process replacement and atomic destination updates."""
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(value, ensure_ascii=False, indent=2)
     if len(serialized.encode("utf-8")) > max_bytes:
         raise HTTPException(status_code=413, detail="Local learning data exceeds its safety limit.")
-    temporary = path.with_name(path.name + ".tmp")
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text(serialized, encoding="utf-8")
-        os.replace(temporary, path)
+        with _JSON_WRITE_LOCK:
+            temporary.write_text(serialized, encoding="utf-8")
+            os.replace(temporary, path)
     except OSError as exc:
         try:
             temporary.unlink(missing_ok=True)
