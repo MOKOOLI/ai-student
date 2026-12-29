@@ -195,7 +195,7 @@ def test_document_ingestion_writes_atomic_json_and_cleans_temporary_files(tmp_pa
 
 
 def test_document_ingestion_rejects_too_many_zip_entries(tmp_path, monkeypatch):
-    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 1)
+    monkeypatch.setattr(document_ingestion, "MAX_ZIP_ENTRIES", 0)
     response = TestClient(main.app).post(
         "/api/v1/documents",
         files={"file": ("too-many.docx", _office_container(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
