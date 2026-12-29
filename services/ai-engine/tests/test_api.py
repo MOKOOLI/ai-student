@@ -2423,6 +2423,30 @@ def test_library_practice_rejects_malformed_saved_state(client, monkeypatch):
     assert response.json()["detail"] == "Saved practice sessions are invalid."
 
 
+def test_library_practice_enforces_eight_step_limit_before_model_call(client, monkeypatch):
+    session_id = "a" * 32
+    session = {
+        "session_id": session_id,
+        "stage": "awaiting_step",
+        "question": "Explain the mechanism",
+        "hint": "Start with the first mechanism.",
+        "evidence": [{"evidence_id": "P1", "job_id": "b" * 32, "source": "transcript",
+                      "timestamp_seconds": 1.0, "text": "Source evidence."}],
+        "attempts": [
+            {"learner_step": f"Step {index}", "feedback": "Continue.", "submitted_at": "2026-12-29T00:00:00Z"}
+            for index in range(8)
+        ],
+    }
+    main._write_library_practice_sessions({session_id: session})
+    monkeypatch.setattr(main, "_run_practice_prompt", lambda prompt: pytest.fail("Model must not run after step limit."))
+    response = client.post("/api/v1/library/practice/step", json={
+        "session_id": session_id,
+        "learner_step": "A ninth step",
+    })
+    assert response.status_code == 409
+    assert "eight-step limit" in response.json()["detail"]
+
+
 def test_library_practice_store_writer_is_atomic_and_size_bounded(monkeypatch):
     main.DATA_ROOT.mkdir(parents=True, exist_ok=True)
     store = main.DATA_ROOT / "library_practice_sessions.json"
