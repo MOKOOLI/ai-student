@@ -3565,7 +3565,7 @@ def _read_quiz_attempt_history(path: Path) -> list[dict[str, Any]]:
             raise ValueError("Quiz attempt history must contain at most 1000 records.")
         for attempt in value:
             index = attempt.get("selected_option_index") if isinstance(attempt, dict) else None
-            if not isinstance(attempt, dict) or not isinstance(attempt.get("quiz_id"), str) or not isinstance(attempt.get("is_correct"), bool) or isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            if not isinstance(attempt, dict) or not isinstance(attempt.get("quiz_id"), str) or not isinstance(attempt.get("is_correct"), bool) or (index is not None and (isinstance(index, bool) or not isinstance(index, int) or index < 0)):
                 raise ValueError("Quiz attempt record has an invalid shape.")
         return value
     except (OSError, json.JSONDecodeError, ValueError) as exc:
