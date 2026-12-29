@@ -2126,7 +2126,7 @@ def build_research_knowledge_graph(
                 for left_index, left in enumerate(unique_keys):
                     for right in unique_keys[left_index + 1:]:
                         add_edge(left, right, relation, evidence)
-        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError, HTTPException):
             continue
 
     ranked_nodes = sorted(
