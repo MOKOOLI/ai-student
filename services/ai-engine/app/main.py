@@ -810,7 +810,7 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
             raise HTTPException(status_code=422, detail="Backup contains an unsafe file path.")
         relative = PurePosixPath(name)
         parts = relative.parts
-        if relative.is_absolute() or len(parts) < 2 or parts[0] != "data" or any(part in {"", ".", ".."} for part in parts):
+        if relative.is_absolute() or relative.as_posix() != name or len(parts) < 2 or parts[0] != "data" or any(part in {"", ".", ".."} for part in parts):
             raise HTTPException(status_code=422, detail="Backup contains a path traversal attempt.")
         for part in parts[1:]:
             if part.endswith((".", " ")) or ":" in part or any(ord(char) < 32 for char in part):
@@ -883,8 +883,8 @@ def _restore_backup_archive(archive_path: Path, staging_root: Path) -> dict[str,
             while current != root and not current.exists():
                 missing.append(current)
                 current = current.parent
-            if current.is_symlink() or not current.resolve().is_relative_to(root):
-                raise HTTPException(status_code=409, detail="A destination directory is a symbolic link or outside local storage.")
+            if current.is_symlink() or (current.exists() and not current.is_dir()) or not current.resolve().is_relative_to(root):
+                raise HTTPException(status_code=409, detail="A destination directory is not a safe directory inside local storage.")
             probe = destination.parent
             while probe != root:
                 if probe.is_symlink():
