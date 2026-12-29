@@ -186,3 +186,64 @@ test("video upload can be cancelled and retried without selecting the file again
   await expect(page.getByText(/Upload complete/i)).toBeVisible();
   expect(uploadCalls).toBe(2);
 });
+
+
+test("learning workbench exposes all five local learning tools", async ({ page }) => {
+  await page.route("**/api/v1/workbench/problem-solver", (route) => route.fulfill({
+    json: {
+      problem: "Explain a reaction.",
+      learner_level: "intermediate",
+      workflow: [
+        { step: 1, title: "Restate", prompt: "Rewrite the problem precisely." },
+        { step: 2, title: "Extract", prompt: "List known facts." },
+        { step: 3, title: "Plan", prompt: "State assumptions." },
+        { step: 4, title: "Solve", prompt: "Choose a method." },
+        { step: 5, title: "Verify", prompt: "Check the result." },
+      ],
+      clarifying_questions: ["What is expected?"],
+      next_action: "Review the constraints.",
+      generation_method: "deterministic_scaffold",
+      limitation: "This endpoint structures reasoning; it does not solve the problem.",
+    },
+  }));
+  await page.route("**/api/v1/workbench/presentation-outline", (route) => route.fulfill({
+    json: {
+      title: "Test deck",
+      slide_count: 3,
+      editable: true,
+      source_traceable: true,
+      limitation: "Test outline.",
+      slides: [
+        { slide: 1, kind: "title", title: "Test deck", key_points: [], source_excerpt: null },
+        { slide: 2, kind: "objectives", title: "Objectives", key_points: ["Explain the source"], source_excerpt: null },
+        { slide: 3, kind: "conclusion", title: "Conclusion", key_points: ["Recall the key idea"], source_excerpt: null },
+      ],
+    },
+  }));
+  await page.route("**/api/v1/workbench/presentation-pptx", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    body: Buffer.from("mock-pptx-file"),
+  }));
+  await page.goto("/workbench");
+  await expect(page.getByRole("heading", { level: 1, name: "کارگاه یکپارچه یادگیری" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /مربی زبان/ })).toBeVisible();
+  await page.getByLabel("صورت مسئله").fill("Explain why a reaction changes with temperature.");
+  await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
+  await expect(page.getByText("1. Restate")).toBeVisible();
+  await page.getByRole("button", { name: /مربی زبان/ }).click();
+  await expect(page.getByRole("heading", { name: "تمرین بازیابی فعال بساز" })).toBeVisible();
+  await page.getByRole("button", { name: /طرح ارائه/ }).click();
+  await expect(page.getByRole("heading", { name: "طرح اسلایدهای قابل ویرایش بساز" })).toBeVisible();
+  await page.getByLabel("متن منبع").fill("Cells contain membranes. Mitochondria generate ATP. Ribosomes synthesize proteins.");
+  await page.getByRole("button", { name: /اجرا و مشاهده نتیجه/ }).click();
+  await expect(page.getByText("SLIDE 1 · title")).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: /دریافت فایل پاورپوینت قابل ویرایش/ }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("ai-student-presentation.pptx");
+  await page.getByRole("button", { name: /یادگیری شنیداری/ }).click();
+  await expect(page.getByRole("heading", { name: "متن آموزشی شنیداری آماده کن" })).toBeVisible();
+  await page.getByRole("button", { name: /تحلیل عملکرد/ }).click();
+  await expect(page.getByRole("heading", { name: "فعالیت واقعی یادگیری را ثبت کن" })).toBeVisible();
+});

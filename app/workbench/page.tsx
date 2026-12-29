@@ -1,0 +1,227 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import styles from "./workbench.module.css";
+
+const API = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+type Mode = "problem" | "language" | "presentation" | "audio" | "performance";
+type WorkbenchResult = Record<string, any>;
+
+const modes: { id: Mode; title: string; description: string }[] = [
+  { id: "problem", title: "حل مسئله", description: "مسیر استدلال پنج‌مرحله‌ای" },
+  { id: "language", title: "مربی زبان", description: "تمرین بازیابی از متن خودت" },
+  { id: "presentation", title: "طرح ارائه", description: "اسلایدهای قابل ویرایش و مستند" },
+  { id: "audio", title: "یادگیری شنیداری", description: "متن گویندگی بخش‌بندی‌شده" },
+  { id: "performance", title: "تحلیل عملکرد", description: "شاخص‌های واقعی فعالیت" },
+];
+
+async function post(path: string, payload: object): Promise<WorkbenchResult> {
+  const response = await fetch(`${API}/api/v1/workbench/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body);
+    throw new Error(detail || `درخواست با خطای ${response.status} روبه‌رو شد.`);
+  }
+  return body;
+}
+
+export default function WorkbenchPage() {
+  const [mode, setMode] = useState<Mode>("problem");
+  const [problem, setProblem] = useState("");
+  const [context, setContext] = useState("");
+  const [level, setLevel] = useState("intermediate");
+  const [title, setTitle] = useState("");
+  const [source, setSource] = useState("");
+  const [targetLanguage, setTargetLanguage] = useState("English");
+  const [nativeLanguage, setNativeLanguage] = useState("");
+  const [exerciseCount, setExerciseCount] = useState(5);
+  const [slideCount, setSlideCount] = useState(8);
+  const [chunkCount, setChunkCount] = useState(8);
+  const [reviewsDue, setReviewsDue] = useState(0);
+  const [reviewsCompleted, setReviewsCompleted] = useState(0);
+  const [quizAttempts, setQuizAttempts] = useState(0);
+  const [quizCorrect, setQuizCorrect] = useState(0);
+  const [examAttempts, setExamAttempts] = useState(0);
+  const [examCorrect, setExamCorrect] = useState(0);
+  const [studyMinutes, setStudyMinutes] = useState(0);
+  const [result, setResult] = useState<WorkbenchResult | null>(null);
+  const [revealed, setRevealed] = useState<number[]>([]);
+  const [completedSteps, setCompletedSteps] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState("");
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setResult(null);
+    setError("");
+    setRevealed([]);
+    setCompletedSteps([]);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setResult(null);
+    setRevealed([]);
+    setCompletedSteps([]);
+    try {
+      let body: WorkbenchResult;
+      if (mode === "problem") {
+        body = await post("problem-solver", { problem, context, learner_level: level });
+      } else if (mode === "language") {
+        body = await post("language-coach", { text: source, target_language: targetLanguage, native_language: nativeLanguage, exercise_count: exerciseCount });
+      } else if (mode === "presentation") {
+        body = await post("presentation-outline", { title: title || "ارائه آموزشی", text: source, slide_count: slideCount });
+      } else if (mode === "audio") {
+        body = await post("audio-script", { title: title || "مرور آموزشی", text: source, max_chunks: chunkCount });
+      } else {
+        body = await post("performance", { reviews_due: reviewsDue, reviews_completed: reviewsCompleted, quiz_attempts: quizAttempts, quiz_correct: quizCorrect, exam_attempts: examAttempts, exam_correct: examCorrect, study_minutes: studyMinutes });
+      }
+      setResult(body);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ارتباط با موتور محلی برقرار نشد.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportPresentation() {
+    setExporting(true);
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/workbench/presentation-pptx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title || "ارائه آموزشی", text: source, slide_count: slideCount }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(typeof body.detail === "string" ? body.detail : "خروجی پاورپوینت ناموفق بود (" + response.status + ").");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ai-student-presentation.pptx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ساخت فایل پاورپوینت انجام نشد.");
+    } finally {
+      setExporting(false);
+    }
+  }
+  const sourceMode = mode === "language" || mode === "presentation" || mode === "audio";
+  const numberField = (label: string, value: number, setter: (value: number) => void, max = 100000) => (
+    <label className={styles.field}>{label}<input type="number" min={0} max={max} value={value} onChange={(event) => setter(Math.max(0, Math.min(max, Number(event.target.value) || 0)))} /></label>
+  );
+
+  return (
+    <main className={styles.page} dir="rtl">
+      <header className={styles.header}>
+        <a href="/" className={styles.back}>← بازگشت به فضای یادگیری</a>
+        <span className={styles.eyebrow}>AI STUDENT · LEARNING WORKBENCH</span>
+        <h1>کارگاه یکپارچه یادگیری</h1>
+        <p>پنج ابزار برای تمرین عمیق، بازیابی فعال، ساخت محتوای آموزشی و پایش فعالیت؛ با پردازش محلی و بدون API پولی.</p>
+        <div className={styles.privacy}><span /> محتوای این ابزارها به‌صورت پایدار ذخیره نمی‌شود · پردازش ابری غیرفعال</div>
+      </header>
+
+      <nav className={styles.tabs} aria-label="ابزارهای کارگاه یادگیری">
+        {modes.map((item) => <button key={item.id} type="button" className={mode === item.id ? styles.activeTab : ""} onClick={() => switchMode(item.id)}>
+          <b>{item.title}</b><small>{item.description}</small>
+        </button>)}
+      </nav>
+
+      <section className={styles.panel}>
+        <form onSubmit={submit}>
+          {mode === "problem" && <>
+            <div className={styles.panelHead}><span>01 / REASONING</span><h2>مسئله را به مسیر حل تبدیل کن</h2><p>به‌جای تحویل پاسخ ساختگی، مسئله را به گام‌های روشن و قابل ارزیابی می‌شکند.</p></div>
+            <label className={styles.field}>صورت مسئله<textarea required minLength={8} maxLength={2000} rows={4} value={problem} onChange={(e) => setProblem(e.target.value)} placeholder="مثلاً چرا سرعت یک واکنش با افزایش دما تغییر می‌کند؟" /></label>
+            <label className={styles.field}>اطلاعات و محدودیت‌های مسئله<textarea maxLength={8000} rows={3} value={context} onChange={(e) => setContext(e.target.value)} placeholder="داده‌ها، فرض‌ها، واحدها یا منابع در دسترس…" /></label>
+            <label className={styles.field}>سطح یادگیرنده<select value={level} onChange={(e) => setLevel(e.target.value)}><option value="beginner">مقدماتی</option><option value="intermediate">متوسط</option><option value="advanced">پیشرفته</option></select></label>
+          </>}
+          {sourceMode && <>
+            <div className={styles.panelHead}><span>{mode === "language" ? "02 / ACTIVE RECALL" : mode === "presentation" ? "03 / PRESENTATION" : "04 / AUDIO LEARNING"}</span><h2>{mode === "language" ? "تمرین بازیابی فعال بساز" : mode === "presentation" ? "طرح اسلایدهای قابل ویرایش بساز" : "متن آموزشی شنیداری آماده کن"}</h2><p>{mode === "language" ? "تمرین‌ها مستقیماً از متن تو استخراج می‌شوند؛ پاسخ را اول خودت بازیابی کن." : mode === "presentation" ? "هر اسلاید به گزیده‌ای از متن ورودی متصل می‌ماند تا ردیابی منبع ممکن باشد." : "متن به قطعه‌های کوتاه مناسب گویندگی تقسیم می‌شود؛ تولید فایل صوتی هنوز انجام نمی‌شود."}</p></div>
+            <label className={styles.field}>عنوان محتوا<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} placeholder="عنوان درس یا موضوع" /></label>
+            <label className={styles.field}>متن منبع<textarea required minLength={40} maxLength={30000} rows={8} value={source} onChange={(e) => setSource(e.target.value)} placeholder="متن درس، جزوه یا محتوایی را که می‌خواهی با آن کار کنی وارد کن…" /></label>
+            {mode === "language" && <div className={styles.inlineFields}>
+              <label className={styles.field}>زبان هدف<input value={targetLanguage} onChange={(e) => setTargetLanguage(e.target.value)} minLength={2} maxLength={40} required /></label>
+              <label className={styles.field}>زبان مادری (اختیاری)<input value={nativeLanguage} onChange={(e) => setNativeLanguage(e.target.value)} maxLength={40} /></label>
+              <label className={styles.field}>تعداد تمرین<select value={exerciseCount} onChange={(e) => setExerciseCount(Number(e.target.value))}>{[3,5,8,10,12].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+            </div>}
+            {mode === "presentation" && <label className={styles.field}>تعداد اسلاید<select value={slideCount} onChange={(e) => setSlideCount(Number(e.target.value))}>{[3,5,8,10,12,15,20].map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
+            {mode === "audio" && <label className={styles.field}>حداکثر قطعه صوتی<select value={chunkCount} onChange={(e) => setChunkCount(Number(e.target.value))}>{[2,4,6,8,12,16,20].map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
+          </>}
+          {mode === "performance" && <>
+            <div className={styles.panelHead}><span>05 / PERFORMANCE</span><h2>فعالیت واقعی یادگیری را ثبت کن</h2><p>نسبت‌ها فقط از اعداد واردشده محاسبه می‌شوند؛ امتیاز تسلط یا تشخیص روان‌سنجی ساخته نمی‌شود.</p></div>
+            <div className={styles.metricsGrid}>
+              {numberField("مرورهای سررسیدشده", reviewsDue, setReviewsDue)}
+              {numberField("مرورهای انجام‌شده", reviewsCompleted, setReviewsCompleted)}
+              {numberField("تعداد تلاش‌های آزمونک", quizAttempts, setQuizAttempts)}
+              {numberField("پاسخ‌های درست آزمونک", quizCorrect, setQuizCorrect)}
+              {numberField("تعداد تلاش‌های امتحان", examAttempts, setExamAttempts)}
+              {numberField("پاسخ‌های درست امتحان", examCorrect, setExamCorrect)}
+              {numberField("دقایق مطالعه", studyMinutes, setStudyMinutes, 1000000)}
+            </div>
+          </>}
+          <div className={styles.actions}><button type="submit" disabled={busy}>{busy ? "در حال پردازش محلی…" : "اجرا و مشاهده نتیجه"} <span>↗</span></button><span>بدون ارسال به سرویس خارجی</span></div>
+        </form>
+        {error && <div className={styles.error} role="alert">{error}</div>}
+      </section>
+
+      {result && <section className={styles.result} aria-live="polite">
+        <div className={styles.resultHead}><div><span className={styles.eyebrow}>RESULT · LOCAL WORKBENCH</span><h2>خروجی کارگاه</h2></div><span className={styles.localTag}>LOCAL · NO CLOUD</span></div>
+        {mode === "problem" && <>
+          <p className={styles.notice}>{result.limitation}</p>
+          <div className={styles.steps}>{result.workflow?.map((step: any) => <label key={step.step} className={styles.step}>
+            <input type="checkbox" checked={completedSteps.includes(step.step)} onChange={(e) => setCompletedSteps(old => e.target.checked ? [...old, step.step] : old.filter(n => n !== step.step))} />
+            <span><b>{step.step}. {step.title}</b><small>{step.prompt}</small></span>
+          </label>)}</div>
+          <h3>پرسش‌های روشن‌کننده</h3><ul>{result.clarifying_questions?.map((q: string) => <li key={q}>{q}</li>)}</ul>
+          <p className={styles.muted}>{completedSteps.length} از ۵ گام انجام شد · {result.next_action}</p>
+        </>}
+        {mode === "language" && <>
+          <p className={styles.notice}>{result.limitation}</p>
+          <div className={styles.exerciseList}>{result.exercises?.map((exercise: any, index: number) => <article className={styles.exercise} key={exercise.id}>
+            <span className={styles.eyebrow}>تمرین {index + 1} · {exercise.type}</span><p>{exercise.prompt}</p>
+            <button type="button" className={styles.reveal} onClick={() => setRevealed(old => old.includes(index) ? old.filter(n => n !== index) : [...old, index])}>{revealed.includes(index) ? "پنهان‌کردن پاسخ" : "نمایش پاسخ"}</button>
+            {revealed.includes(index) && <div className={styles.answer}><b>پاسخ: {exercise.answer}</b><small>متن اصلی: {exercise.source_sentence}</small><small>{exercise.self_check}</small></div>}
+          </article>)}</div>
+          <p className={styles.muted}>حلقه تمرین: {result.practice_loop?.join(" ← ")}</p>
+        </>}
+        {mode === "presentation" && <>
+          <p className={styles.notice}>{result.limitation}</p>
+          <div className={styles.slides}>{result.slides?.map((slide: any) => <article className={styles.slide} key={slide.slide}>
+            <span>SLIDE {slide.slide} · {slide.kind}</span><h3>{slide.title}</h3>
+            {slide.key_points?.length > 0 && <ul>{slide.key_points.map((point: string, i: number) => <li key={i}>{point}</li>)}</ul>}
+            {slide.source_excerpt && <blockquote>{slide.source_excerpt}</blockquote>}
+          </article>)}</div>
+          <div className={styles.actions}><button type="button" onClick={exportPresentation} disabled={exporting}>{exporting ? "در حال ساخت فایل…" : "دریافت فایل پاورپوینت قابل ویرایش"} ↧</button><span>ساخت فایل به‌صورت محلی و بدون ذخیره دائمی</span></div>
+        </>}
+        {mode === "audio" && <>
+          <p className={styles.notice}>متن آماده گویندگی است؛ فایل صوتی تولید نشده است.</p>
+          <div className={styles.exerciseList}>{result.chunks?.map((chunk: any, index: number) => <article className={styles.exercise} key={chunk.chunk ?? index}>
+            <span className={styles.eyebrow}>بخش {chunk.chunk ?? index + 1}</span><p>{chunk.text ?? chunk.narration ?? JSON.stringify(chunk)}</p>
+          </article>)}</div>
+        </>}
+        {mode === "performance" && <>
+          <div className={styles.metricsGrid}>
+            {Object.entries(result.activity || {}).map(([key, value]) => <div className={styles.metric} key={key}><small>{key.replaceAll("_", " ")}</small><b>{typeof value === "number" ? (value <= 1 ? `${Math.round(value * 100)}٪` : value.toLocaleString()) : "—"}</b></div>)}
+          </div>
+          <p className={styles.notice}>{result.interpretation || "این گزارش توصیفی است و به‌تنهایی میزان تسلط علمی را تعیین نمی‌کند."}</p>
+        </>}
+        <p className={styles.footerNote}>روش تولید: {result.generation_method || result.format || "deterministic_activity_summary"} · داده‌های ورودی در این endpoint ذخیره نمی‌شوند.</p>
+      </section>}
+      <footer className={styles.footer}>AI Student · یادگیری عمیق، بازیابی فعال و پردازش محلی</footer>
+    </main>
+  );
+}

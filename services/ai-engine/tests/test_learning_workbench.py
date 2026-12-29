@@ -1,0 +1,148 @@
+from io import BytesIO
+
+from fastapi.testclient import TestClient
+from pptx import Presentation
+
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_problem_solver_returns_guided_steps_without_claiming_solution():
+    response = client.post("/api/v1/workbench/problem-solver", json={
+        "problem": "Explain why this reaction rate changes with temperature.",
+        "context": "The experiment uses three controlled temperatures.",
+        "learner_level": "advanced",
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert [step["step"] for step in body["workflow"]] == [1, 2, 3, 4, 5]
+    assert body["context_supplied"] is True
+    assert body["generation_method"] == "deterministic_scaffold"
+    assert "does not solve" in body["limitation"]
+
+
+def test_problem_solver_rejects_too_short_problem():
+    response = client.post("/api/v1/workbench/problem-solver", json={"problem": "why?"})
+    assert response.status_code == 422
+
+
+def test_language_coach_builds_source_grounded_cloze_exercises():
+    response = client.post("/api/v1/workbench/language-coach", json={
+        "text": "Mitochondria generate cellular energy. Enzymes accelerate biochemical reactions. Cells maintain homeostasis.",
+        "target_language": "English",
+        "exercise_count": 2,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["exercise_count"] == 2
+    assert "________" in body["exercises"][0]["prompt"]
+    assert body["exercises"][0]["source_sentence"]
+
+
+def test_language_coach_rejects_oversized_exercise_count():
+    response = client.post("/api/v1/workbench/language-coach", json={
+        "text": "This is a sufficiently long sentence with several words for testing.",
+        "target_language": "English",
+        "exercise_count": 99,
+    })
+    assert response.status_code == 422
+
+
+def test_presentation_outline_keeps_source_excerpts():
+    response = client.post("/api/v1/workbench/presentation-outline", json={
+        "title": "Cell Biology",
+        "text": "Cells contain a membrane. Mitochondria generate ATP. Ribosomes synthesize proteins. DNA stores genetic information.",
+        "slide_count": 5,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["editable"] is True
+    assert body["source_traceable"] is True
+    assert any(slide["source_excerpt"] for slide in body["slides"])
+
+
+def test_presentation_outline_respects_minimum_slide_limit_and_keeps_conclusion():
+    response = client.post("/api/v1/workbench/presentation-outline", json={
+        "title": "Short deck",
+        "text": "A sufficiently long source sentence contains a useful concept for a short slide deck.",
+        "slide_count": 3,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["slide_count"] == 3
+    assert len(body["slides"]) == 3
+    assert body["slides"][-1]["kind"] == "conclusion"
+
+
+def test_audio_script_is_segmented_and_does_not_claim_audio_created():
+    response = client.post("/api/v1/workbench/audio-script", json={
+        "title": "Revision",
+        "text": "Active recall strengthens memory. Spaced practice distributes learning over time. Retrieval practice reveals gaps in understanding.",
+        "max_chunks": 4,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["format"] == "tts_ready_text"
+    assert body["chunks"]
+    assert body["audio_file_created"] is False
+
+
+def test_performance_reports_ratios_and_no_mastery_score():
+    response = client.post("/api/v1/workbench/performance", json={
+        "reviews_due": 10, "reviews_completed": 8,
+        "quiz_attempts": 5, "quiz_correct": 4,
+        "exam_attempts": 0, "exam_correct": 0,
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["activity"]["review_completion_ratio"] == 0.8
+    assert body["activity"]["quiz_accuracy"] == 0.8
+    assert body["activity"]["exam_accuracy"] is None
+    assert body["mastery_score"] is None
+
+
+def test_performance_rejects_impossible_correct_counts():
+    response = client.post("/api/v1/workbench/performance", json={
+        "quiz_attempts": 2, "quiz_correct": 3,
+    })
+    assert response.status_code == 422
+
+
+def test_workbench_endpoints_are_registered():
+    # Inspect the generated OpenAPI schema instead of app.routes: recent
+    # FastAPI versions may include lazy router wrappers without a .path.
+    paths = set(app.openapi()["paths"])
+    assert {
+        "/api/v1/workbench/problem-solver",
+        "/api/v1/workbench/language-coach",
+        "/api/v1/workbench/presentation-outline",
+        "/api/v1/workbench/audio-script",
+        "/api/v1/workbench/performance",
+    }.issubset(paths)
+
+
+def test_performance_rejects_more_completed_reviews_than_due():
+    response = client.post("/api/v1/workbench/performance", json={
+        "reviews_due": 2, "reviews_completed": 3,
+    })
+    assert response.status_code == 422
+    assert "reviews_completed cannot exceed reviews_due" in str(response.json()["detail"])
+
+
+def test_presentation_export_returns_an_editable_powerpoint_file():
+    response = client.post("/api/v1/workbench/presentation-pptx", json={
+        "title": "Cell Biology",
+        "text": "Cells contain a membrane. Mitochondria generate ATP. Ribosomes synthesize proteins.",
+        "slide_count": 4,
+    })
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    )
+    deck = Presentation(BytesIO(response.content))
+    assert len(deck.slides) == 4
+    assert deck.slides[0].shapes.title.text == "Cell Biology"
+    assert "Source excerpt:" in " ".join(
+        shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame
+    )

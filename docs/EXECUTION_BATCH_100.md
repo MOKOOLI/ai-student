@@ -145,3 +145,18 @@
 ## Release stop conditions
 
 Do not announce a 99% readiness state or public release until the latest frontend is deployed and verified, Windows local media/document ingestion passes, real local Ollama/Whisper/OCR workflows pass, persistence/recovery checks pass, and accessibility/security review is documented. Keep all limitations visible to users.
+
+
+## Consolidated workbench progress — 29 December 2026
+
+PR [#72](https://github.com/MOKOOLI/ai-student/pull/72) extends the existing 100-task batch with a connected, Persian RTL learning-workbench foundation:
+- Problem Solver: five-step reasoning scaffold and learner-level prompts; it does not validate or generate domain solutions.
+- Language Coach: source-grounded cloze retrieval practice with answer reveal; it is not yet a grammar-aware multilingual coach.
+- Presentation Maker: source-traceable editable outline; PowerPoint export is now implemented in PR #72; citation/visual authoring remain open.
+- Audio Learning: segmented TTS-ready text; local speech synthesis and playback remain open.
+- Performance Analyst: denominator-aware activity ratios; longitudinal, validated learning analytics remain open.
+- Added a responsive /workbench page and homepage navigation link for all five workflows.
+- Added a Playwright smoke path, API contract tests, and review-count validation. The earlier CI failure in the route-registration test was fixed by asserting the generated OpenAPI paths rather than internal route wrappers.
+- Current PR validation is still running; do not count these partial foundations as completed full product modules until the latest checks pass and the remaining export, model, audio, analytics, and device acceptance work is delivered.
+
+The 100-task ledger remains **64 evidenced / 36 open**. This count is intentionally unchanged: the new work advances foundations for tasks 087–091 but does not satisfy their complete acceptance criteria. PR #72 is not merged at this checkpoint.

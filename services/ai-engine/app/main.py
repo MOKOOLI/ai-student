@@ -24,6 +24,7 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.document_ingestion import DOCUMENTS_DIR, _read_stored_document, router as document_router
+from app.learning_workbench import router as learning_workbench_router
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.getenv("AI_STUDENT_DATA_DIR", str(APP_ROOT / "data"))).resolve()
@@ -48,6 +49,7 @@ app = FastAPI(
     version="0.1.0",
 )
 app.include_router(document_router)
+app.include_router(learning_workbench_router)
 
 # Local development only. Production origins must be explicitly configured.
 allowed_origins = [
