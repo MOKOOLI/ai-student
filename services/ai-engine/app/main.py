@@ -2689,8 +2689,10 @@ def _exam_source_evidence(job_id: str) -> list[dict[str, Any]]:
     try:
         transcript_path = job_dir / "transcript.json"
         if transcript_path.is_file():
-            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.")
+            transcript = _read_bounded_json_file(transcript_path, error_detail="Stored transcript is invalid.", artifact_type="transcript")
             for segment in transcript.get("segments", []):
+                if len(evidence) >= 2_000:
+                    break
                 content = str(segment.get("text", "")).strip()
                 if content:
                     evidence.append({
@@ -2701,8 +2703,10 @@ def _exam_source_evidence(job_id: str) -> list[dict[str, Any]]:
                     })
         ocr_path = job_dir / "ocr.json"
         if ocr_path.is_file():
-            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.")
+            ocr = _read_bounded_json_file(ocr_path, error_detail="Stored OCR results are invalid.", artifact_type="ocr")
             for item in ocr.get("results", []):
+                if len(evidence) >= 2_000:
+                    break
                 content = str(item.get("text", "")).strip()
                 if content:
                     evidence.append({
@@ -3806,7 +3810,7 @@ def library_personal_tutor(payload: LibraryTutorRequest) -> dict[str, Any]:
                         "text": content[:1800],
                         "matched_terms": matched,
                     })
-            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            except (OSError, json.JSONDecodeError, TypeError, ValueError, HTTPException):
                 skipped_lectures += 1
                 continue
             if len(evidence) >= 2_000:
@@ -4090,11 +4094,14 @@ def _collect_library_practice_evidence(question: str, max_lectures: int) -> tupl
             if not path.is_file():
                 continue
             try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
+                artifact_type = "transcript" if collection == "segments" else "ocr"
+                stored = _read_bounded_json_file(path, artifact_type=artifact_type)
                 records = stored.get(collection, [])
                 if not isinstance(records, list):
                     raise ValueError("Invalid evidence collection.")
                 for record in records:
+                    if len(evidence) >= 2_000:
+                        break
                     if not isinstance(record, dict):
                         continue
                     content = str(record.get("text", "")).strip()
@@ -4109,8 +4116,11 @@ def _collect_library_practice_evidence(question: str, max_lectures: int) -> tupl
                         "text": content[:1800],
                         "matched_terms": matched,
                     })
-            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            except (OSError, json.JSONDecodeError, TypeError, ValueError, HTTPException):
                 skipped += 1
+                continue
+            if len(evidence) >= 2_000:
+                break
     evidence.sort(key=lambda item: (-len(item["matched_terms"]), item["job_id"], item["timestamp_seconds"]))
     evidence = evidence[:16]
     for index, item in enumerate(evidence, start=1):
