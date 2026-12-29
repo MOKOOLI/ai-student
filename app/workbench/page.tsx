@@ -107,6 +107,8 @@ export default function WorkbenchPage() {
     setError("");
     setRevealed([]);
     setCompletedSteps([]);
+    setAudioUrl("");
+    setAudioError("");
   }
 
   async function startGroundedPractice() {
@@ -282,6 +284,9 @@ export default function WorkbenchPage() {
     setResult(null);
     setRevealed([]);
     setCompletedSteps([]);
+    setAudioUrl("");
+    setAudioChunkIndex(0);
+    setAudioError("");
     try {
       let body: WorkbenchResult;
       if (mode === "problem") {
@@ -469,6 +474,7 @@ export default function WorkbenchPage() {
             <button type="button" onClick={synthesizeAudioChunk} disabled={audioBusy || audioVoiceStatus !== "ready" || !result.chunks?.[audioChunkIndex]?.text}>{audioBusy ? "در حال تولید صوت محلی…" : "تولید فایل صوتی WAV"}</button>
             {audioVoiceStatus === "loading" && <small>در حال شناسایی صداهای نصب‌شده…</small>}
             {audioVoiceStatus === "unavailable" && <small>برای فعال‌سازی، بستهٔ اختیاری requirements-audio.txt را نصب کن.</small>}
+            {audioVoiceStatus === "empty" && <small>هیچ صدای سازگار نصب‌شده‌ای پیدا نشد؛ یک صدای گفتار را در تنظیمات سیستم‌عامل نصب کن.</small>}
             {audioError && <p className={styles.error} role="alert">{audioError}</p>}
             {audioUrl && <div className={styles.audioPlayer}><audio controls src={audioUrl}>مرورگر شما پخش صوت را پشتیبانی نمی‌کند.</audio><a href={audioUrl} download={"ai-student-audio-part-" + (audioChunkIndex + 1) + ".wav"}>دانلود فایل صوتی WAV</a></div>}
           </div>
