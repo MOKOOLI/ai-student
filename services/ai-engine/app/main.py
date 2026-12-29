@@ -774,8 +774,15 @@ def _validated_backup_entries(archive: zipfile.ZipFile) -> tuple[dict[str, Any],
     if len(names) != len(set(names)) or names.count("manifest.json") != 1:
         raise HTTPException(status_code=422, detail="Backup archive contains duplicate paths or no unique manifest.")
     manifest_info = next(info for info in infos if info.filename == "manifest.json")
-    if manifest_info.file_size > MAX_BACKUP_MANIFEST_BYTES or manifest_info.flag_bits & 0x1:
-        raise HTTPException(status_code=422, detail="Backup manifest is too large or encrypted.")
+    manifest_mode = (manifest_info.external_attr >> 16) & 0xFFFF
+    if (
+        manifest_info.file_size > MAX_BACKUP_MANIFEST_BYTES
+        or manifest_info.flag_bits & 0x1
+        or manifest_info.is_dir()
+        or stat.S_ISLNK(manifest_mode)
+        or manifest_info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+    ):
+        raise HTTPException(status_code=422, detail="Backup manifest is too large, encrypted, linked or unsupported.")
     try:
         with archive.open(manifest_info, "r") as source:
             manifest_bytes = source.read(MAX_BACKUP_MANIFEST_BYTES + 1)
@@ -907,8 +914,18 @@ def _restore_backup_archive(archive_path: Path, staging_root: Path) -> dict[str,
                     missing.append(cursor)
                     cursor = cursor.parent
                 for directory in reversed(missing):
+                    was_missing = not directory.exists()
                     directory.mkdir(exist_ok=True)
-                    created_dirs.append(directory)
+                    if was_missing:
+                        created_dirs.append(directory)
+                resolved_parent = parent.resolve()
+                if not resolved_parent.is_relative_to(root):
+                    raise HTTPException(status_code=409, detail="A destination directory changed during restore.")
+                probe = parent
+                while probe != root:
+                    if probe.is_symlink() or (probe.exists() and not probe.is_dir()):
+                        raise HTTPException(status_code=409, detail="A destination directory changed during restore.")
+                    probe = probe.parent
                 if destination.exists() or destination.is_symlink():
                     raise HTTPException(status_code=409, detail="A destination file appeared during restore; no existing file was overwritten.")
                 os.replace(staged_path, destination)
