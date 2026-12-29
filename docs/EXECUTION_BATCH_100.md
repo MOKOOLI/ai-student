@@ -201,3 +201,14 @@ Branch `feature/learning-loop-audio-batch` advances the existing modules without
 - Updated README, local readiness and workbench documentation.
 
 This is still a branch under validation, not a merged release. The batch does not close Windows voice-language quality, persistent audio library, or real-device acceptance. Do not count the full Audio Learning or Problem Solver product modules as complete yet.
+
+
+## Local scanned-PDF OCR batch — 29 December 2026
+
+PR [#80](https://github.com/MOKOOLI/ai-student/pull/80) merged as `aadafb76429e513f3e7ee5b365d5659da568e028`:
+- Added optional `pypdfium2` rendering and local Tesseract OCR at `POST /api/v1/documents/pdf-ocr`.
+- Added bounded page selection (up to 20 pages/request), 30 MiB upload cap, 1,000-page PDF cap, 20-megapixel rendered-page cap and 500,000-character OCR output cap.
+- Preserved PDF page/line provenance and uncertain OCR markers; added page-range controls to the document library UI.
+- Added API tests for selected-page provenance, invalid inputs, out-of-range pages and missing optional renderer.
+- PR checks passed: 223 backend tests, browser smoke, web build/type checks, dependency audits and CodeQL. OCR/PDFium execution is mocked in CI; real Windows binaries, language packs and quality remain device checks.
+- The evidence ledger remains **66/100**; this increment does not close full scanned-document/layout or learning-module acceptance criteria.
