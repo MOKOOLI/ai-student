@@ -258,3 +258,13 @@ def test_audio_script_rejects_chunk_limit_that_would_drop_source_content():
     })
     assert response.status_code == 422
     assert "needs at least 3 audio chunks" in response.json()["detail"]
+
+
+def test_local_audio_synthesis_rejects_blank_text_and_non_finite_volume():
+    blank = client.post("/api/v1/workbench/audio-wav", json={"text": "   "})
+    assert blank.status_code == 422
+    non_finite = client.post("/api/v1/workbench/audio-wav", json={
+        "text": "This is a short offline speech synthesis test.",
+        "volume": float("nan"),
+    })
+    assert non_finite.status_code == 422
