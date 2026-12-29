@@ -119,7 +119,7 @@ The AI engine stores learner content and progress on the configured local data d
 
 ### Video artifact read safety
 
-Saved transcripts, OCR results and keyframe manifests are treated as untrusted local files when read back. Their JSON must be a valid object and must remain within the 5 MiB artifact limit; malformed, non-object or oversized files are rejected instead of being returned to the frontend or passed into downstream timeline/learning routes. This limit matches the bounded JSON persistence helper used by the video pipeline.
+Saved transcripts, OCR results and keyframe manifests are treated as untrusted local files when read back. Their JSON must be a valid object and must remain within the 5 MiB artifact limit; transcript segments, OCR results and keyframe metadata also receive structural, numeric-range, count and path checks. Malformed, non-object, oversized or structurally unsafe files are rejected instead of being returned to the frontend or passed into downstream timeline/learning routes. This limit matches the bounded JSON persistence helper used by the video pipeline.
 
 ## Run locally
 
