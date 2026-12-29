@@ -344,6 +344,7 @@ export default function WorkbenchPage() {
 
   async function restoreLocalBackup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     if (!restoreFile) return;
     if (restoreFile.size > 2 * 1024 * 1024 * 1024 + 16 * 1024 * 1024) {
       setRestoreError("حجم فایل از محدودیت ۲ گیگابایت بیشتر است.");
@@ -363,7 +364,7 @@ export default function WorkbenchPage() {
       }
       setRestoreMessage(`${body.file_count} فایل با موفقیت بازیابی شد؛ ${Math.round((body.total_size_bytes || 0) / 1024)} کیلوبایت. هیچ فایل موجودی بازنویسی نشد.`);
       setRestoreFile(null);
-      event.currentTarget.reset();
+      form.reset();
     } catch (cause) {
       setRestoreError(cause instanceof Error ? cause.message : "بازیابی نسخه پشتیبان انجام نشد.");
     } finally {
