@@ -117,3 +117,11 @@ def test_workbench_endpoints_are_registered():
         "/api/v1/workbench/audio-script",
         "/api/v1/workbench/performance",
     }.issubset(paths)
+
+
+def test_performance_rejects_more_completed_reviews_than_due():
+    response = client.post("/api/v1/workbench/performance", json={
+        "reviews_due": 2, "reviews_completed": 3,
+    })
+    assert response.status_code == 422
+    assert "reviews_completed cannot exceed reviews_due" in str(response.json()["detail"])
