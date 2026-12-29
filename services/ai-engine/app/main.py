@@ -3989,6 +3989,9 @@ def _read_bounded_json_file(
             timestamp = result.get("timestamp_seconds")
             if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0:
                 invalid_shape()
+            frame_name = result.get("frame")
+            if frame_name is not None and (not isinstance(frame_name, str) or Path(frame_name).name != frame_name):
+                invalid_shape()
     elif artifact_type == "keyframes":
         interval = value.get("interval_seconds", 30)
         frames = value.get("frames", [])
